@@ -353,15 +353,16 @@ Gamma.gui = $ => {
 		sensitivity = .0625
 		easing = .05
 		_velocityX = 0; _velocityY = 0
-		scrollBarX = dfs
-		scrollBarY = dfs
-		get scrollbar(){return this.scrollBarY}
-		set scrollbar(a){ this.scrollBarX = this.scrollBarY = a }
+		scrollbarX = dfs
+		scrollbarY = dfs
+		get scrollbar(){return this.scrollbarY}
+		set scrollbar(a){ this.scrollbarX = this.scrollbarY = a }
+		dampVelocity(n){ this._velocityX *= n; this._velocityY *= n }
 		predraw(ctx, ictx, w, h){
 			let {width, height} = this.child
 			width = max(width - w, 0); height = max(height - h, 0)
-			const xsctx = this.scrollBarX && width ? ctx.sub() : null
-			const ysctx = this.scrollBarY && height ? ctx.sub() : null
+			const xsctx = this.scrollbarX && width ? ctx.sub() : null
+			const ysctx = this.scrollbarY && height ? ctx.sub() : null
 			const aw = -width*this.anchorX, ah = -height*this.anchorY
 			let {_velocityX: vx, _velocityY: vy} = this
 			if(vx||vy){
@@ -405,13 +406,13 @@ Gamma.gui = $ => {
 				if(xsctx){
 					xsctx.translate(0, h)
 					const iw = 1 / (w + width)
-					this.scrollBarX(xsctx, (this.x-aw) * iw, w * iw, w)
+					this.scrollbarX(xsctx, (this.x-aw) * iw, w * iw, w)
 				}
 				if(ysctx){
 					ysctx.translate(w, 0)
 					ysctx.multiply(0, -1)
 					const ih = 1 / (h + height)
-					this.scrollBarY(ysctx, (this.y-ah) * ih, h * ih, h)
+					this.scrollbarY(ysctx, (this.y-ah) * ih, h * ih, h)
 				}
 			} : undefined
 		}

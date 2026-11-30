@@ -331,7 +331,7 @@ declare global{
 		function ScrollableLayer(el: GUIElement, anchorX?: number, anchorY?: number): ScrollableLayer
 		function ScrollableLayer(el: GUIElement, anchor: vec2): ScrollableLayer
 		namespace ScrollableLayer{
-			/** The default scrollbar drawing function. See `ScrollableLayer.scrollBarX` */
+			/** The default scrollbar drawing function. See `ScrollableLayer.scrollbarX` */
 			function defaultScrollbar(ctx: Drawable2D, start: number, size: number, length: number): void
 		}
 		interface ScrollableLayer extends Layer{
@@ -361,11 +361,13 @@ declare global{
 			 *
 			 * Default: `GUI.ScrollableLayer.defaultScrollbar`
 			 */
-			scrollBarX: ((ctx: Drawable2D, start: number, size: number, length: number) => any) | null
-			/** Same as `.scrollBarX` for the vertical scrollbar. It is only drawn when the child is taller than the layer */
-			scrollBarY: ((ctx: Drawable2D, start: number, size: number, length: number) => any) | null
-			/** Shorthand to get `.scrollBarY` or set both `.scrollBarX` and `.scrollBarY` */
+			scrollbarX: ((ctx: Drawable2D, start: number, size: number, length: number) => any) | null
+			/** Same as `.scrollbarX` for the vertical scrollbar. It is only drawn when the child is taller than the layer */
+			scrollbarY: ((ctx: Drawable2D, start: number, size: number, length: number) => any) | null
+			/** Shorthand to get `.scrollbarY` or set both `.scrollbarX` and `.scrollbarY` */
 			scrollbar: ((ctx: Drawable2D, start: number, size: number, length: number) => any) | null
+			/** Multiply the current scroll velocity by a factor */
+			dampVelocity(n: number): void
 		}
 
 		/**
