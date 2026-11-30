@@ -483,8 +483,11 @@ class Ictx extends BitField{
 	gamepad(id){ return (id=~id) < 0 ? this._pointers.get(id) ?? null : null }
 	iterGamepads(cb){ for(const {0:k,1:v} of this._pointers) if(k<0) cb(~k, v) }
 	#wcbs = []; #mcbs = []; #rpcbs = []; #rgcbs = []; #rkcbs = []
-	#npcbs = []; #ngcbs = []; #dpcbs = []; #dgcbs = []
+	#npcbs = []; #ngcbs = []; #dpcbs = []; #dgcbs = []; #ocbs = []
 	#kcbs = new Map()
+	orientation = new Transform3D()
+	transientVelocity = {x:0,y:0,z:0}
+
 	// Clears listeners
 	reset(){
 		this.#kcbs.clear(); this.#rkcbs.length = 0
@@ -493,12 +496,27 @@ class Ictx extends BitField{
 		this.#npcbs.length = this.#dpcbs.length = this.#rpcbs.length = 0
 		this.#ngcbs.length = this.#dgcbs.length = this.#rgcbs.length = 0
 	}
-	// Clears inputs & removes listeners
+	// Clears state without touching listeners
 	clear(){
-		this.reset(); super.clear()
+		super.iter(k => this.setKey(k))
+		for(const k of this._pointers.keys()){
+			if(k >= 0) this.setPointer(k)
+			else this.setGamepad(~k)
+		}
+		this.fireOrientation(null, {x: 0, y: 0, z: 0})
+	}
+	// Resets deltas
+	calibrate(){
 		this.wheel.x = this.wheel.y = 0
 		this.mouse.x = this.mouse.y = 0
+		this.orientation.reset()
+	}
+	resetAll(){
+		this.reset()
+		this.calibrate()
+		super.clear()
 		this._pointers.clear()
+		this.transientVelocity.x = this.transientVelocity.x = this.transientVelocity.z = 0
 	}
 	onWheel(fn){ this.#wcbs.push(fn) }
 	onMouse(fn){ this.#mcbs.push(fn) }
@@ -667,23 +685,19 @@ class Ictx extends BitField{
 		}
 		return {x: dx, y: dy}
 	}
-	clearDeltas(){ this.mouse.x = this.mouse.y = this.wheel.x = this.wheel.y = 0 }
-	orientation = new Transform3D()
-	transientVelocity = {x:0,y:0,z:0}
-	_ocbs = []
 	fireOrientation(t, v = null){
 		let self = this
 		while(self){
-			self.orientation.transform(t)
+			if(t) self.orientation.transform(t)
 			let v2 = self.transientVelocity
 			if(v) v2.x = v.x, v2.y = v.y, v2.z = v.z, v2 = v
 			else v2 = {x: v2.x, y: v2.y, z: v2.z}
-			let i = self._ocbs.length
-			while(i--) try{ self._ocbs[i](t, v2) }catch(e){Promise.reject(e)}
+			let i = self.#ocbs.length
+			while(i--) try{ self.#ocbs[i](t, v2) }catch(e){Promise.reject(e)}
 			self = self.next
 		}
 	}
-	onOrientation(fn){ this._ocbs.push(fn) }
+	onOrientation(fn){ this.#ocbs.push(fn) }
 }
 
 let ptrlockPointer = null, ptrlockIctx = null

@@ -454,7 +454,7 @@ declare global{
 			allowTabs: boolean
 			/** If `false`, up/down arrows call `.upArrowCb`/`.downArrowCb` and Shift + up/down arrows move the cursor. If `true`, it's the other way around. Default: `false` */
 			shiftArrows: boolean
-			/** If `false`, Enter calls `.enterCb` and Shift + Enter inserts a newline (multi-line fields only). If `true`, it's the other way around. Default: `false` */
+			/** If `false`, Enter inserts a newline (multi-line fields only) and Shift + Enter calls `.enterCb`. If `true`, it's the other way around. Default: `false` */
 			shiftEnter: boolean
 			/** If `false`, Tab calls `.tabCb` and Shift + Tab inserts a tab (if `.allowTabs` is `true`). If `true`, it's the other way around. Default: `false` */
 			shiftTab: boolean

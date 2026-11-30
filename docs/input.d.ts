@@ -389,7 +389,7 @@ declare global{
 	 * 	const dx = ictx.has(KEY.D) - ictx.has(KEY.A)
 	 * 	const {x, y} = ctx.unproject(ictx.cursor ?? vec2(.5))
 	 * 	// ...
-	 * 	ictx.clearDeltas()
+	 * 	ictx.calibrate()
 	 * })
 	 * // Or listen for specific events
 	 * ictx.onKeyPress(KEY.SPACE, () => jump())
@@ -398,9 +398,9 @@ declare global{
 	interface InputContext extends BitField{
 		/** The next context in the chain. Any event fired on this context is propagated to the next context after this context's listeners have run (and possibly modified it). Default: `null` */
 		next: InputContext | null
-		/** Accumulated mouse wheel delta. Not reset automatically; see `InputContext.clearDeltas()` */
+		/** Accumulated mouse wheel delta. Not reset automatically; see `InputContext.calibrate()` */
 		wheel: vec2
-		/** Accumulated mouse movement delta, in pixels, with positive y pointing up. Not reset automatically; see `InputContext.clearDeltas()` */
+		/** Accumulated mouse movement delta, in pixels, with positive y pointing up. Not reset automatically; see `InputContext.calibrate()` */
 		mouse: vec2
 		/** The main mouse pointer, which is always equal to `.pointer(0)`, or null if the mouse is not over this context. See `PointerState` */
 		cursor: PointerState | null
@@ -420,10 +420,12 @@ declare global{
 
 		/** Remove all listeners on this context. Input state is kept */
 		reset(): void
-		/** Remove all listeners and clear all input state (keys, pointers, gamepads, deltas) on this context, without firing any events */
+		/** Clear all input state (keys, pointers, gamepads) on this context, firing relevant events. This does not reset accumulated deltas (see `.calibrate()`) */
 		clear(): void
-		/** Reset the accumulated deltas `.mouse` and `.wheel` to 0. Typically called at the end of every frame */
-		clearDeltas(): void
+		/** Reset the accumulated deltas `.mouse`, `.wheel` and `.orientation` to 0 */
+		calibrate(): void
+		/** Reset the entire context, equivalent to calling `.reset()`, then `.clear()` and `.calibrate()` but faster */
+		resetAll(): void
 
 		/**
 		 * Listen for any key update. The listener is called for every key that changes on this context.
