@@ -370,17 +370,17 @@ Gamma.gui = $ => {
 				if(vx){
 					if(abs(vx) > dt2){ const a = sign(vx)*dt2; this._velocityX = vx-a; vx -= a*.5 }
 					else this._velocityX = 0, vx *= .5
-					const x = this.x + vx*dt2
-					if(x != (this.x = clamp(x, aw, width+aw))) this._velocityX = 0
+					this.x += vx*dt2
 				}
 				if(vy){
 					if(abs(vy) > dt2){ const a = sign(vy)*dt2; this._velocityY = vy-a; vy -= a*.5 }
 					else this._velocityY = 0, vy *= .5
-					const y = this.y + vy*dt2
-					if(y != (this.y = clamp(y, ah, height+ah))) this._velocityY = 0
+					this.y += vy*dt2
 				}
 				this.invalidate()
 			}
+			if(this.x != (this.x = clamp(this.x, aw, width+aw))) this._velocityX = 0
+			if(this.y != (this.y = clamp(this.y, ah, height+ah))) this._velocityY = 0
 			const tx = ctx.getTransform()
 			ctx.translate(aw-this.x, ah-this.y)
 			ictx.onWheel((dx, dy) => {
@@ -395,10 +395,7 @@ Gamma.gui = $ => {
 					dx = vx*abs(vx)+dx+dx; dy = vy*abs(vy)+dy+dy
 					this._velocityX = sqrt(abs(dx))*sign(dx)
 					this._velocityY = sqrt(abs(dy))*sign(dy)
-				}else{
-					this.x = clamp(this.x + dx, aw, width+aw)
-					this.y = clamp(this.y + dy, ah, height+ah)
-				}
+				}else this.x += dx, this.y += dy
 				this.invalidate()
 				return null
 			})
