@@ -1089,6 +1089,16 @@ $.Shader.sdf = (src, o={}) => {
 		get ready(){return !this.#cb}
 		get then(){return this.#cb?this.#then:undefined}
 		#then(cb,rj){this.#cb?.push(cb,rj)}
+		mapGlyphs(cb, df = false){
+			for(let {0:k,1:v} of this){
+				if(k >= 0) continue
+				if(typeof (v = cb(v,~k)) == 'object') v ? super.set(k,v) : super.delete(k)
+			}
+			if(df){
+				const v = cb(this._default, -1)
+				if(typeof v == 'object') this._default = v ?? {x:0.05,y:-0.0625,w:0.5,h:0.75,width:0.6,tex:defaultChar}
+			}
+		}
 		done(){
 			const cb = this.#cb; this.#cb = null
 			if(cb) for(let i=0;i<cb.length;i+=2) cb[i]?.(this)

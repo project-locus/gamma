@@ -279,6 +279,9 @@ declare global{
 		/** Mark the font as Broken, rejecting any Promises made from this font (e.g via `await`) */
 		error(err?: any): void
 
+		/** Iterate over every glyph descriptor, where the callback may mutate it or return a new descriptor. When a callback returns null, that glyph is removed from this font. Whether the callback is also invoked with the default (fallback) glyph descriptor can be controlled with `inclDefault` (default: false). */
+		mapGlyphs(cb: (glyph: GlyphDescriptor, char: number) => (GlyphDescriptor | null | undefined), inclDefault?: bool): void
+
 		/**
 		 * Add a character to this font
 		 * @param char The character code point. Pass `-1` to modify the default glyph (the one used for unknown codepoints, conventionally a square outline or a boxed question mark)
@@ -346,6 +349,7 @@ declare global{
 		 * ```
 		 * where `msdf-atlas-gen` can usually be installed from your package manager, or by compiling and installing the project at the above github repository.
 		 * `pxrange` (The pixel range) affects the `rangeFactor` value. Higher = more blur / font weights possible
+		 * @param fixes A callback that is called with the font immediately before it is marked as loaded, allowing you to make any modifications to the font before it is used. For example, you can use this to add kerning pairs or modify glyphs.
 		 */
 		chlumsky(src: string, atlas?: string | Texture, fixes?: (f: Font) => any): Font
 		/**
@@ -356,8 +360,9 @@ declare global{
 		 * > **Important Note**: Unfortunately, due to multiple design limitations of BMFont, fonts loaded from this format may not always have very accurate metrics, the quality of the generated MSDF may not be as good, or fonts may fail to load altogether. In more or less every case, the **Chlumsky** format is preferred. See `Font.chlumsky()`
 		 * @param src The path/url to load the `.json` file from
 		 * @param baselineOffset An offset added to correct the font's baseline value. Please, _please_, consider using the Chlumsky format.
+		 * @param fixes A callback that is called with the font immediately before it is marked as loaded, allowing you to make any modifications to the font before it is used. For example, you can use this to add kerning pairs or modify glyphs.
 		 */
-		bmfont(src: string, baselineOffset?: number): Font
+		bmfont(src: string, baselineOffset?: number, fixes?: (f: Font) => any): Font
 		/**
 		 * Draw some text using this font. Unlike with `RichText`, you must set the shader yourself before calling (e.g `ctx.shader = Shader.MSDF`)
 		 * 
