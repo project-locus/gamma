@@ -826,8 +826,10 @@ Gamma.gui = $ => {
 			this._invalidated = false
 			ictx.onPointerUpdate(this.#onPointerUpdate.bind(this, ctx.getTransform(), w, h))
 			ictx.onKeyUpdate((key, isDown) => {
-				if(this.focus) $.captureKeyEvent(this.#i, key, isDown)
-				return false
+				if(this.focus){
+					$.captureKeyEvent(this.#i, key, isDown)
+					return false
+				}
 			})
 			if(this.autoWidth && this.#mw !== w){ this.#mw = w; this._f|=256; this.recalc() }
 			let y = this.lineHeight<0||Object.is(this.lineHeight,-0) ? this.lineAscend : h-this.lineAscend
