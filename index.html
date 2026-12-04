@@ -25,7 +25,7 @@
 		if(ow!=(ow=round(w*px))|oh!=(oh=round(h*px))) $.setSize(ow, oh)
 		$.canvas.style.imageRendering = ctxSupersample > 1 ? '' : 'pixelated'
 		$.render?.()
-		$.ictx.clearDeltas()
+		$.ictx.calibrate()
 	})
 	const unint = `user-select:none;-webkit-user-select:none;touch-action: none;`
 	$.canvas.style = `width: 100%; image-rendering: pixelated; position: fixed; inset: 0; `+unint

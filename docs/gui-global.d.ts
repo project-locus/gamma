@@ -303,6 +303,26 @@ declare global{
 			/** Mipmap count of the backing texture. See `Texture()`. Changing it recreates the texture the next time the child is redrawn. If the texture can't have that many mipmaps, this is updated to the actual count. Default: `1` */
 			mipmaps: number
 			/**
+			 * The shader used to draw the backing texture onto the screen. The shader's first value is always the backing texture (so its first param should be a `COLOR`), followed by any values set with `.setValues()`. `pos` ranges from (0, 0) to (1, 1) over the visible part of the layer. Changing this doesn't cause the child to be redrawn. Default: `Shader.DEFAULT`
+			 * @example
+			 * ```js
+			 * // Tint the layer using the default shader's tint value
+			 * layer.setValues([vec4(1, .5, .5, 1)])
+			 *
+			 * // Custom shader: grayscale, with adjustable opacity
+			 * layer.shader = Shader(`void main(){
+			 * ‍   vec4 c = param0(pos);
+			 * ‍   color = vec4(vec3(dot(c.rgb, vec3(.299, .587, .114))), c.a) * param1;
+			 * }`, {params: [COLOR, FLOAT]})
+			 * layer.setValues([.5])
+			 * ```
+			 */
+			shader: Shader2D
+			/**
+			 * Set the extra values passed to `.shader`, after the backing texture. The array is copied, so later changes to it have no effect until `setValues()` is called again. Changing this doesn't cause the child to be redrawn. Default: `[]`
+			 */
+			setValues(values: any[]): void
+			/**
 			 * How far, in pixels, any corner of the layer can move on screen before the child is redrawn. Higher values mean fewer redraws but more visible artifacts while the layer is moving. Default: `0.25`
 			 */
 			tolerance: number

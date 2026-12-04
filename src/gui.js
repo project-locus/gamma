@@ -239,8 +239,10 @@ Gamma.gui = $ => {
 		#mouseHovering = false
 		#a = NaN; #b = NaN; #c = NaN; #d = NaN; #e = NaN; #f = NaN; #g = NaN; #h = NaN; #i = NaN; #sw = NaN; #sh = NaN; #twh = 0
 		#x0 = 0; #rw = -1; #y0 = 0; #rh = 0
+		shader = $.Shader.DEFAULT
+		#values = [null]
+		setValues(a){this.#values=[this.#values[0],...a]}
 		options = 0; format = Formats.RGBA; mipmaps = 1
-		#tex = null
 		#drw = Drawable(); #drw2 = this.#drw.subPersp()
 		replace(other){
 			this.child.removeDependency(this.invalidate)
@@ -284,10 +286,10 @@ Gamma.gui = $ => {
 				const bound = ctx.loopBoundary()
 				this.#sw = sw; this.#sh = sh; this._invalidated = false
 				this.#a = a; this.#b = b; this.#c = c; this.#d = d; this.#e = e; this.#f = f; this.#g = g; this.#h = h; this.#i = i
-				let tex = this.#tex
+				let tex = this.#values[0]
 				if(!bound){
 					this.#rw = -1
-					if(tex) this.#drw.setTarget(0, null), tex.delete(), this.#tex = null
+					if(tex) this.#drw.setTarget(0, null), tex.delete(), this.#values[0] = null
 				}else{
 					this.lastRedraw = t
 					const o = this.options
@@ -296,11 +298,11 @@ Gamma.gui = $ => {
 					this.#x0 = x0/width; this.#rw = rw/width; this.#y0 = y0/height; this.#rh = rh/height
 					if(!tex||tex.format!=this.format||tex.width!=rw||tex.height!=rh||tex.mipmaps!=this.mipmaps){
 						tex?.delete()
-						tex = this.#tex = Texture(rw, rh, 1, o, this.format, this.mipmaps)
+						tex = this.#values[0] = Texture(rw, rh, 1, o, this.format, this.mipmaps)
 						this.#drw.setTarget(0, tex)
 						this.mipmaps = tex.mipmaps; this.format = tex.format
 					}else this.#drw.clear(0, 0, 0, 0)
-					if(this.#tex.options != o) this.#tex.options = o
+					if(tex.options != o) tex.options = o
 					this.ictx.reset()
 					const irw = 1/this.#rw, irh = 1/this.#rh
 					let ct
@@ -318,10 +320,12 @@ Gamma.gui = $ => {
 			if(this.#rw < 0) return
 			const m = ctx.mask&RGBA
 			ctx.mask = SET|NEVER
+			ctx.shader = $.Shader.DEFAULT
 			ctx.draw(vec4.zero)
 			ctx.perspective ? ctx.reset(this.#rw, 0, 0, 0, this.#rh, 0, this.#x0, this.#y0, 1) : ctx.reset(this.#rw, 0, 0, this.#rh, this.#x0, this.#y0)
 			ctx.mask = m|IF_SET|UNSET
-			ctx.draw(this.#tex)
+			ctx.shader = this.shader
+			ctx.drawv(this.#values)
 			if(this.debug) ctx.mask = m, this.debug(ctx)
 			ictx.onPointerUpdate((id, ptr) => {
 				if(!id) this.#mouseHovering = !!ptr
