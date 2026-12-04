@@ -187,16 +187,16 @@ Gamma.gui = $ => {
 		}
 	}
 	class Target extends GUIElement{
-		#click
+		#click; #state = 0
 		#stch = []
-		state = 0
+		get state(){ return this.#state }
 		hitTest = null
 		constructor(cb, cur, cur2){ super(); this.#click = cb ? [cb] : []; this.cursor = cur; this.activeCursor = cur2 }
 		reset(){ this.#click.length = this.#stch.length = 0 }
 		onClick(cb){ this.#click.push(cb); return this }
 		onStateChange(cb){ this.#stch.push(cb); return this }
 		setCursor(cur){ this.cursor = cur; return this }
-		rounded(tl=0,tr=tl,bl=tl,br=tl){
+		rounded(tl=0,tr=tl,bl=tr,br=tl){
 			this.hitTest = (x,y,w,h) => {
 				const left = x < w*.5, bottom = y < h*.5
 				const r = left ? (bottom ? bl : tl) : (bottom ? br : tr)
@@ -208,26 +208,27 @@ Gamma.gui = $ => {
 		#ptrCapt = -1
 		#onPointerUpdate(ctx, w, h, id, ptr){
 			let p = null
-			switch(!!ptr){
-			case true:
+			if(ptr){
 				if(this.#ptrCapt >= 0 && id != this.#ptrCapt) return
 				p = ctx.unproject(ptr)
-				if(p.x >= 0 && p.x < w && p.y >= 0 && p.y < h && (this.hitTest?.(p.x, p.y, w, h)??true)) break
-			case false:
-				if(id == this.#ptrCapt){
-					this.#ptrCapt = -1
-					const pr = this.state; this.state = 0
-					for(const r of this.#stch) try{r(NaN, NaN, null, 0, pr)}catch(e){Promise.reject(e)}
+				if(p.x >= 0 && p.x < w && p.y >= 0 && p.y < h && (this.hitTest?.(p.x, p.y, w, h)??true)){
+					const cur = ptr.pressed ? this.activeCursor : this.cursor
+					if(cur != null) ptr.setHint?.(cur)
+					if(this.#ptrCapt == -1) this.#ptrCapt = id
+					const pst = this.setState(1 + ptr.pressed, p.x, p.y, ptr)
+					if(this.#state!=2 && pst==2) for(const r of this.#click) try{r(p.x, p.y, ptr, this)}catch(e){Promise.reject(e)}
+					return null
 				}
-				return
 			}
-			const cur = ptr.pressed ? this.activeCursor : this.cursor
-			if(cur != null) ptr.setHint?.(cur)
-			let pst = this.state; this.state = 1+ptr.pressed
-			if(this.#ptrCapt == -1) this.#ptrCapt = id
-			for(const r of this.#stch) try{r(p.x, p.y, ptr, this.state, pst)}catch(e){Promise.reject(e)}
-			if(this.state!=2&&pst==2) for(const r of this.#click) try{r(p.x, p.y, ptr, this.state)}catch(e){Promise.reject(e)}
-			return null
+			if(id == this.#ptrCapt){
+				this.#ptrCapt = -1
+				this.setState(0)
+			}
+		}
+		setState(s, x=NaN, y=NaN, ptr=null){
+			const pst = this.#state; this.#state = s
+			for(const r of this.#stch) try{r(s, pst, x, y, ptr, this)}catch(e){Promise.reject(e)}
+			return pst
 		}
 		draw(ctx, ictx, w, h){ ictx.onPointerUpdate(this.#onPointerUpdate.bind(this, ctx, w, h)) }
 	}
@@ -470,7 +471,7 @@ Gamma.gui = $ => {
 			else this.#particles.push(v)
 		}
 	}
-	$.GUI = {
+	const GUI = $.GUI = {
 		FILL_WIDTH: 1, CLAMP_WIDTH: 2, INHERIT_WIDTH: 3,
 		FILL_HEIGHT: 4, CLAMP_HEIGHT: 8, INHERIT_HEIGHT: 12,
 		FILL: 5, CLAMP: 10, INHERIT: 15,
@@ -502,9 +503,12 @@ Gamma.gui = $ => {
 		Padding: (c, b=0, l=b, t=b, r=l) => new Padding(c, b, l, t, r),
 		TextField: (f, ...v) => {const a = new _txtfield(0); if(typeof f == 'function') a.transformer = f; else if(f && typeof f == 'object') a.simpleTransformer(f, ...v); return a },
 	}
-	$.GUI.TextField.cursorTimer = () => $.t-ltf
-	$.GUI.TextField.multiline = (f, ...v) => {const a = new _txtfield(2048); if(typeof f == 'function') a.transformer = f; else if(f && typeof f == 'object') a.simpleTransformer(f, ...v); return a }
-	$.GUI.Layer.flashRedraw = function(ctx){ let a = .5-t+this.lastRedraw; if(a>0){ a *= a; ctx.draw(vec4(a,0,0,a)) } }
+	GUI.Target.NORMAL = 0
+	GUI.Target.HOVER = 1
+	GUI.Target.CLICK = 2
+	GUI.TextField.cursorTimer = () => $.t-ltf
+	GUI.TextField.multiline = (f, ...v) => {const a = new _txtfield(2048); if(typeof f == 'function') a.transformer = f; else if(f && typeof f == 'object') a.simpleTransformer(f, ...v); return a }
+	GUI.Layer.flashRedraw = function(ctx){ let a = .5-t+this.lastRedraw; if(a>0){ a *= a; ctx.draw(vec4(a,0,0,a)) } }
 	$.ParticleContainer = ParticleContainer
 	const v4p2 = $.vec4(.2)
 	const dfs = $.GUI.ScrollableLayer.defaultScrollbar = (ctx, x, w, width) => {

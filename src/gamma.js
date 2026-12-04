@@ -2181,16 +2181,17 @@ $.wait = () => new Promise(r => {
 	if(!intv) intv = setInterval(intvCb, 0)
 })
 let intv = 0
+$.t = performance.now()*.001; $.dt = 0
+$.glLost ??= null
+$.frameDrawCalls = 0
+$.frameSprites = 0
+$.frameData = 0
+$.frameCpu = 0
+$.rafId = 0
 $.loop = render => {
-	if('t' in $) return $
-	$.frameDrawCalls = 0
-	$.frameSprites = 0
-	$.frameData = 0
-	$.t = performance.now()*.001; $.dt = 0
-	$.frameCpu = 0
-	$.glLost ??= null
-	requestAnimationFrame(function f(){
-		requestAnimationFrame(f)
+	if($.rafId) cancelAnimationFrame($.rafId)
+	$.rafId = requestAnimationFrame(function f(){
+		$.rafId = requestAnimationFrame(f)
 		if(gl.isContextLost()) return $.glLost?.(), $.glLost = fencetail = fencehead = null
 		i&&draw()
 		gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, curfb = curt = lastd = null)

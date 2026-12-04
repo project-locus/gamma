@@ -128,15 +128,32 @@ declare global{
 		 * @param cursor The cursor hint to show while hovering. Default: `PointerState.POINTER`
 		 * @param activeCursor The cursor hint to show while pressed. Default: `PointerState.POINTER`
 		 */
-		function Target(onClick?: ((x: number, y: number, ptr: PointerState, state: number) => any) | null, cursor?: number | string | null, activeCursor?: number | string | null): Target
+		function Target(onClick?: ((x: number, y: number, ptr: PointerState, target: Target) => any) | null, cursor?: number | string | null, activeCursor?: number | string | null): Target
+		namespace Target{
+			/** `Target.state` value: no pointer over the target */
+			const NORMAL = 0
+			/** `Target.state` value: a pointer is hovering over the target */
+			const HOVER = 1
+			/** `Target.state` value: a pointer is pressed over the target */
+			const CLICK = 2
+		}
 		interface Target extends GUIElement{
 			/**
-			 * The current state of this target
-			 * - `0` Idle (no pointer over the target)
-			 * - `1` Hovered
-			 * - `2` Pressed
+			 * The current state of this target. Use `.setState()` to change it manually
+			 * - `GUI.Target.NORMAL` (`0`) No pointer over the target
+			 * - `GUI.Target.HOVER` (`1`) Hovered
+			 * - `GUI.Target.CLICK` (`2`) Pressed
 			 */
-			state: number
+			readonly state: number
+			/**
+			 * Set `.state` and call all `.onStateChange()` callbacks, as if a pointer had caused the change. Callbacks are called even if the state doesn't actually change. This doesn't fire `.onClick()` callbacks, and doesn't affect pointer capture.
+			 * @param state The new state. See `GUI.Target.NORMAL`/`HOVER`/`CLICK`
+			 * @param x Pointer position passed to callbacks. Default: `NaN`
+			 * @param y Pointer position passed to callbacks. Default: `NaN`
+			 * @param ptr Pointer passed to callbacks. Default: `null`
+			 * @returns The previous state
+			 */
+			setState(state: number, x?: number, y?: number, ptr?: PointerState | null): number
 			/** The cursor hint to show while hovering, or null to leave it unchanged. See `PointerState`.setHint()` */
 			cursor: number | string | null
 			/** The cursor hint to show while pressed, or null to leave it unchanged. See `PointerState`.setHint()` */
@@ -150,20 +167,26 @@ declare global{
 			/**
 			 * Add a callback for when the target is clicked, i.e a pointer is pressed and then released over the target. `x` and `y` are the pointer position in the target's coordinate space. Returns `this` for chaining
 			 */
-			onClick(cb: (x: number, y: number, ptr: PointerState, state: number) => any): this
+			onClick(cb: (x: number, y: number, ptr: PointerState, target: Target) => any): this
 			/**
-			 * Add a callback for whenever a pointer over the target updates (moves, is pressed or released), as well as when it leaves the target. Note that this is called on every update, not just when `state` actually changes; compare `state` to `prevState` if you only care about changes.
+			 * Add a callback for whenever a pointer over the target updates (moves, is pressed or released), as well as when it leaves the target, or `.setState()` is called. Note that this is called on every update, not just when `state` actually changes; compare `state` to `prevState` if you only care about changes.
 			 *
-			 * When the pointer leaves, `x`/`y` are `NaN`, `ptr` is `null` and `state` is `0`. Returns `this` for chaining
+			 * When the pointer leaves, `state` is `GUI.Target.NORMAL`, `x`/`y` are `NaN` and `ptr` is `null`. Returns `this` for chaining
+			 * @example
+			 * ```js
+			 * target.onStateChange((state, prev) => {
+			 * ‍   if(state != prev) button.invalidate()
+			 * })
+			 * ```
 			 */
-			onStateChange(cb: (x: number, y: number, ptr: PointerState | null, state: number, prevState: number) => any): this
+			onStateChange(cb: (state: number, prevState: number, x: number, y: number, ptr: PointerState | null, target: Target) => any): this
 			/** Set the cursor hint to show while hovering. Returns `this` for chaining */
 			setCursor(cursor: number | string | null): this
 			/**
 			 * Set `.hitTest` to only accept points inside a rounded rectangle. Returns `this` for chaining
 			 * @param tl Top-left corner radius. Default: `0`
 			 * @param tr Top-right corner radius. Default: `tl`
-			 * @param bl Bottom-left corner radius. Default: `tl`
+			 * @param bl Bottom-left corner radius. Default: `tr`
 			 * @param br Bottom-right corner radius. Default: `tl`
 			 */
 			rounded(tl?: number, tr?: number, bl?: number, br?: number): this

@@ -2323,34 +2323,43 @@ namespace GammaInstance{
 	 */
 	function wait(): Promise<void>
 	/**
-	 * Start the render loop. Only one render loop can exist: calling this again does nothing
+	 * Start the render loop. Only one render loop can exist: calling this again replaces the old loop.
 	 * @param cb Rendering callback that is called every frame. Draw stuff to the canvas in here. `ctx` is reset before each call, and if nothing was drawn, the canvas is cleared
 	 * @returns The Gamma instance (i.e `globalThis` for the global version)
 	 */
 	function loop(cb: () => any): typeof globalThis
+	/**
+	 * The ID of the render loop's pending `requestAnimationFrame()` callback, or `0` if `loop()` has never been called. Pass it to `cancelAnimationFrame()` to stop the render loop
+	 * @example
+	 * ```js
+	 * cancelAnimationFrame(rafId) // Pause rendering
+	 * loop(render) // Resume
+	 * ```
+	 */
+	let rafId: number
 
 	/**
 	 * How many `glDraw*()` calls were performed during the last frame
 	 * 
-	 * Available after calling `loop()`, calculated and reset automatically
+	 * Only useful after calling `loop()`, calculated and reset automatically
 	 */
 	let frameDrawCalls: number
 	/**
 	 * How many sprites (`Drawable2D.draw*()` calls) were performed during the last frame
 	 * 
-	 * Available after calling `loop()`, calculated and reset automatically
+	 * Only useful after calling `loop()`, calculated and reset automatically
 	 */
 	let frameSprites: number
 	/**
 	 * An estimate for much data was uploaded from the CPU to the GPU during the last frame, in bytes
 	 * 
-	 * Available after calling `loop()`, calculated and reset automatically
+	 * Only useful after calling `loop()`, calculated and reset automatically
 	 */
 	let frameData: number
 	/**
 	 * The number of seconds since the page was loaded. Use it as a timer for animations and such
 	 * 
-	 * Available after calling `loop()`, calculated automatically
+	 * Only useful after calling `loop()`, calculated automatically
 	 */
 	let t: number
 	/**
@@ -2360,19 +2369,19 @@ namespace GammaInstance{
 	 *
 	 * The value is clamped between `0.001` and `0.5`, so that a long pause (e.g the tab being in the background) doesn't produce one huge jump
 	 *
-	 * Available after calling `loop()`, calculated automatically
+	 * Only useful after calling `loop()`, calculated automatically
 	 */
 	let dt: number
 	/**
 	 * How long the last frame took to render on the CPU side, in seconds
 	 * 
-	 * Available after calling `loop()`, calculated automatically
+	 * Only useful after calling `loop()`, calculated automatically
 	 */
 	let frameCpu: number
 	/**
 	 * Callback for when the underlying `webgl2` context is lost (possibly GPU crash)
 	 * 
-	 * Available after calling `loop()`
+	 * Only useful after calling `loop()`
 	 */
 	let glLost: (() => any) | null
 }
