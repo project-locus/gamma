@@ -1450,6 +1450,7 @@ const x = Object.getOwnPropertyDescriptors({
 					gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, null)
 					if(t.t.length==1) t.w = t.h = t.m = t.t.length = 0
 					else t.t[0]=null
+					t.s = null
 				}
 				return
 			}
@@ -1476,8 +1477,8 @@ const x = Object.getOwnPropertyDescriptors({
 				msaa ? (t.w = tex.width, t.h = tex.height, t.m = msaa) : (t.w = tex.w, t.h = tex.h, t.m = 0)
 			}
 		}
-		let fmt = 0
-		id = id ? 36063 + id : (fmt=tex.f[3])&65535
+		if(!id) t.s = tex
+		id = id ? 36063 + id : tex.f[3]&65535
 		if(msaa) gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, id, gl.RENDERBUFFER, tex._tex)
 		else gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, id, tex._tex, mip, l)
 	},

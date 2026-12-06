@@ -884,7 +884,7 @@ Gamma.input = ($, can = $.canvas) => {
 		bC = o*det, bF = (c*d-a*f)*det, bI = (a*e-b*d)*det
 	})
 	window.addEventListener('pointerup', () => { window.DeviceOrientationEvent?.requestPermission?.(), window.DeviceMotionEvent?.requestPermission?.() }, {once: true})
-	let lastMotion = NaN, lmx = 0, lmy = 0, lmz = 0, amx = 0, amy = 0, amz = 0
+	let lastMotion = NaN, amx = 0, amy = 0, amz = 0
 	window.addEventListener('devicemotion', ev => {
 		let {x,y,z} = ev.acceleration, dt = -.001*(lastMotion-(lastMotion=performance.now()))
 		if(dt != dt) dt = ev.interval*.001
@@ -897,8 +897,6 @@ Gamma.input = ($, can = $.canvas) => {
 		if(anySafari) x *= -dt, y *= -dt, z *= dt
 		else x *= dt, y *= dt, z *= -dt
 		amx += (x-amx)*dt; amy += (y-amy)*dt; amz += (z-amz)*dt
-		lmx += x-amx; lmy += y-amy; lmz += z-amz
-		dt = .67**dt; lmx *= dt; lmy *= dt; lmz *= dt
-		ictx.fireOrientation(new Transform3D(1,0,0,0,1,0,0,0,1,lmx,lmy,lmz))
+		ictx.fireOrientation(new Transform3D(1,0,0,0,1,0,0,0,1,x-amx,y-amy,z-amz))
 	})
 }}

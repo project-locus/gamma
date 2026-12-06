@@ -1139,9 +1139,9 @@ declare global{
 		 */
 		blend: Blend
 		/**
-		 * Clear the whole draw target to a solid color. This method is affected by `.mask & RGBA`, and `.mask & DEPTH`
+		 * Clear the whole draw target to a solid color. This method is affected by `.mask & RGBA` and `.mask & DEPTH` but not stencil flags
 		 *
-		 * All color components are optional: `clear()` clears to transparent black, and `clear(v)` clears all 4 channels to `v`. Missing `g`/`b`/`a` values default to `r`
+		 * All color components are optional: `clear()` clears to transparent black, and `clear(v)` clears all 4 channels to `v`. Non-supplied `g`/`b`/`a` values default to `r`
 		 *
 		 * @param depth The depth value to clear to. Default: `Infinity`
 		 * @param stencil Whether to also clear the stencil buffer to zero. Default: `true`
