@@ -516,7 +516,7 @@ class Ictx extends BitField{
 		this.calibrate()
 		super.clear()
 		this._pointers.clear()
-		this.transientVelocity.x = this.transientVelocity.x = this.transientVelocity.z = 0
+		this.transientVelocity.x = this.transientVelocity.y = this.transientVelocity.z = 0
 	}
 	onWheel(fn){ this.#wcbs.push(fn) }
 	onMouse(fn){ this.#mcbs.push(fn) }
@@ -894,13 +894,13 @@ Gamma.input = ($, can = $.canvas) => {
 	let lastMotion = NaN, lmx = 0, lmy = 0, lmz = 0
 	window.addEventListener('devicemotion', ev => {
 		let {x,y,z} = ev.acceleration, dt = -.001*(lastMotion-(lastMotion=performance.now()))
+		if(dt != dt) dt = ev.interval*.001
 		const r = screen.orientation.angle
 		if(r){
 			const cr = cos(r*R), sr = sin(r*R), x0 = x
 			x = cr*x-sr*y; y = cr*y+sr*x0
 		}
-		if(anySafari) x=-x,y=-y,z=-z
-		if(dt != dt){ dt = ev.interval*.001; lmx = x*dt; lmy = y*dt; lmz = -z*dt; return }
+		if(anySafari) x *= -dt, y *= -dt, z *= dt
 		else x *= dt, y *= dt, z *= -dt
 		lmx += (x-lmx)*dt; lmy += (y-lmy)*dt; lmz += (z-lmz)*dt
 		dt = .5**dt; lmx *= dt; lmy *= dt; lmz *= dt
