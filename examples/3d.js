@@ -368,6 +368,7 @@ render = () => {
 		let rotRight = (ictx.primaryGamepad?.axis(GAMEPAD.RIGHT_STICK)?.x??0)*20
 		let rotUp = (ictx.primaryGamepad?.axis(GAMEPAD.RIGHT_STICK)?.y??0)*20
 		if(pointerLock) rotRight += ictx.mouse.x, rotUp += ictx.mouse.y
+		ictx.mouse.x = ictx.mouse.y = 0
 		look.x = (look.x + rotRight*.00003*FOV) % PI2
 		look.y = clamp(look.y + rotUp*.00003*FOV, PI*-.5, PI*.5)
 		const MAX_SPEED = 5
@@ -392,7 +393,7 @@ render = () => {
 	ctx3.rotateZY(look.y)
 	ctx3.rotateXZ(-look.x)
 	{
-		const {x, y, z} = vec3.multiply(ictx.transientVelocity, -200)
+		const {x, y, z} = vec3.multiply(ictx.transientVelocity, -3)
 		ctx3.translate(x, y, z)
 	}
 	ctx3.transformInverse(ictx.orientation)
