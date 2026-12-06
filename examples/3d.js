@@ -393,10 +393,10 @@ render = () => {
 	ctx3.rotateZY(look.y)
 	ctx3.rotateXZ(-look.x)
 	{
-		const {x, y, z} = vec3.multiply(ictx.transientVelocity, -3)
-		ctx3.translate(x, y, z)
+		ctx3.scale(3)
+		ctx3.transformInverse(ictx.orientation)
+		ctx3.scale(1/3)
 	}
-	ctx3.transformInverse(ictx.orientation)
 	ctx3.translate(-pos.x, -pos.y, -pos.z)
 	const skyCtx = ctx3.sub()
 	ctx3.mask |= DEPTH | IF_CLOSER

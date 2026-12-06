@@ -233,6 +233,8 @@ class t2D{
 			y: (y*a - x*b)*i_det
 		}
 	}
+	translation(){ return {x: this.e, y: this.f} }
+	setTranslation(x=0,y=0){ if(typeof x=='object')({x=0,y=0}=x); this.e=x; this.f=y }
 	translate(x=0,y=0){ this.e+=x*this.a+y*this.c;this.f+=x*this.b+y*this.d }
 	scale(x=1,y=x){ this.a*=x; this.b*=x; this.c*=y; this.d*=y }
 	rotate(r=0){
@@ -323,6 +325,8 @@ class t2t3D{
 		z0 = 1/z0
 		return {x:x0*z0, y: y0*z0}
 	}
+	translation(){ return {x: this.g, y: this.h, z: this.i} }
+	setTranslation(x=0,y=0,z=0){ if(typeof x=='object')({x=0,y=0,z=0}=x); this.g=x; this.h=y; this.i=z }
 	translate(x=0,y=0){ this.g+=x*this.a+y*this.d;this.h+=x*this.b+y*this.e;this.i+=x*this.c+y*this.f }
 	scale(x=1,y=x){ this.a*=x; this.b*=x; this.c*=x; this.d*=y; this.e*=y; this.f*=y }
 	rotate(r=0){
@@ -420,6 +424,8 @@ class t3t2D{
 		const i_dst = 1/sqrt(dx*dx+dy*dy+dz*dz)
 		return { x: dx*i_dst, y: dy*i_dst, z: dz*i_dst }
 	}
+	translation(){ return {x: this.g, y: this.h} }
+	setTranslation(x=0,y=0){ if(typeof x=='object')({x=0,y=0}=x); this.g=x; this.h=y }
 	translate(x=0,y=0,z=0){
 		this.g+=x*this.a+y*this.c+z*this.e
 		this.h+=x*this.b+y*this.d+z*this.f
@@ -559,6 +565,8 @@ class t3D{
 			z: (o*j + (d*c - f*a)*k + (a*e - b*d)*l) * i_det,
 		}
 	}
+	translation(){ return {x: this.j, y: this.k, z: this.l} }
+	setTranslation(x=0,y=0,z=0){ if(typeof x=='object')({x=0,y=0,z=0}=x); this.j=x; this.k=y; this.l=z }
 	perspectiveRay(x=0, y=0, origin = null){
 		if(typeof x=='object')({x,y}=x)
 		const {a,b,c,d,e,f,g,h,i,j,k,l} = this

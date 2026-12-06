@@ -486,7 +486,6 @@ class Ictx extends BitField{
 	#npcbs = []; #ngcbs = []; #dpcbs = []; #dgcbs = []; #ocbs = []
 	#kcbs = new Map()
 	orientation = new Transform3D()
-	transientVelocity = {x:0,y:0,z:0}
 
 	// Clears listeners
 	reset(){
@@ -503,7 +502,6 @@ class Ictx extends BitField{
 			if(k >= 0) this.setPointer(k)
 			else this.setGamepad(~k)
 		}
-		this.fireOrientation(null, {x: 0, y: 0, z: 0})
 	}
 	// Resets deltas
 	calibrate(){
@@ -511,12 +509,14 @@ class Ictx extends BitField{
 		this.mouse.x = this.mouse.y = 0
 		this.orientation.reset()
 	}
+	dampenVelocity(f=0){
+		this.orientation.j *= f; this.orientation.k *= f; this.orientation.l *= f
+	}
 	resetAll(){
 		this.reset()
 		this.calibrate()
 		super.clear()
 		this._pointers.clear()
-		this.transientVelocity.x = this.transientVelocity.y = this.transientVelocity.z = 0
 	}
 	onWheel(fn){ this.#wcbs.push(fn) }
 	onMouse(fn){ this.#mcbs.push(fn) }
@@ -685,15 +685,12 @@ class Ictx extends BitField{
 		}
 		return {x: dx, y: dy}
 	}
-	fireOrientation(t, v = null){
+	fireOrientation(t){
 		let self = this
 		while(self){
-			if(t) self.orientation.transform(t)
-			let v2 = self.transientVelocity
-			if(v) v2.x = v.x, v2.y = v.y, v2.z = v.z, v2 = v
-			else v2 = {x: v2.x, y: v2.y, z: v2.z}
+			self.orientation.transform(t)
 			let i = self.#ocbs.length
-			while(i--) try{ self.#ocbs[i](t, v2) }catch(e){Promise.reject(e)}
+			while(i--) try{ self.#ocbs[i](t) }catch(e){Promise.reject(e)}
 			self = self.next
 		}
 	}
@@ -865,7 +862,7 @@ Gamma.input = ($, can = $.canvas) => {
 		ictx.setPointer(id, null)
 	})
 	can.addEventListener('touchstart', e => e.preventDefault())
-	const R = PI/180
+	const R = .017453292519943295
 	let bA = NaN, bB = 0, bC = 0, bD = 0, bE = 1, bF = 0, bG = 0, bH = 0, bI = 1
 	window.addEventListener('deviceorientation', ev => {
 		const t = new Transform3D(1,0,0,0,0,-1,0,1,0,0,0,0), r = screen.orientation.angle
@@ -878,11 +875,7 @@ Gamma.input = ($, can = $.canvas) => {
 			t.a = a*bA+b*bD+c*bG; t.b = a*bB+b*bE+c*bH; t.c = a*bC+b*bF+c*bI
 			t.d = d*bA+e*bD+f*bG; t.e = d*bB+e*bE+f*bH; t.f = d*bC+e*bF+f*bI
 			t.g = g*bA+h*bD+i*bG; t.h = g*bB+h*bE+i*bH; t.i = g*bC+h*bF+i*bI
-			const p = t.metric(lmx, lmy, lmz)
-			t.translate(lmx = p.x, lmy = p.y, lmz = p.z)
-			const v = {x: t.j, y: t.k, z: t.l}
-			t.j = t.k = t.l = 0
-			ictx.fireOrientation(t, v)
+			ictx.fireOrientation(t)
 		}
 		const m = e*i-f*h, n = c*h-b*i, o = b*f-c*e
 		const det = 1/(a*m + n*d + g*o)
@@ -906,6 +899,6 @@ Gamma.input = ($, can = $.canvas) => {
 		amx += (x-amx)*dt; amy += (y-amy)*dt; amz += (z-amz)*dt
 		lmx += x-amx; lmy += y-amy; lmz += z-amz
 		dt = .67**dt; lmx *= dt; lmy *= dt; lmz *= dt
-		ictx.fireOrientation(new Transform3D(), {x: lmx, y: lmy, z: lmz})
+		ictx.fireOrientation(new Transform3D(1,0,0,0,1,0,0,0,1,lmx,lmy,lmz))
 	})
 }}

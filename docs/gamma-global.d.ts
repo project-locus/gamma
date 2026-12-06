@@ -706,6 +706,17 @@ declare global{
 		metricFrom(x: number, y: number): vec2
 		metricFrom(xy: vec2): vec2
 		/**
+		 * Returns the matrix's translation component `(e, f)`, i.e where the local origin `(0, 0)` ends up. Equivalent to `.point(0, 0)`, but cheaper
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		translation(): vec2
+		/**
+		 * Set the matrix's translation component, i.e where the local origin ends up, while keeping the linear part (rotation, scale, skew) intact. Omitted components default to 0, so `.setTranslation()` clears the translation, after which `.point()` behaves like `.metric()`
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		setTranslation(x?: number, y?: number): void
+		setTranslation(xy?: vec2): void
+		/**
 		 * Reset the 2D transform to a matrix defined by the 6 values, or the default matrix (where (0,0) is the bottom-left and (1,1) is the top right)
 		 * 
 		 * The matrix is column-major, for right-multiplication
@@ -736,6 +747,19 @@ declare global{
 		/** Inverse-transforms are not available on Transformable2Dto3D */
 		metricFrom(x: number, y: number): never
 		metricFrom(xy: vec2): never
+		/**
+		 * Returns the matrix's translation component `(g, h, i)`, i.e where the local origin `(0, 0)` ends up. Equivalent to `.point(0, 0)`, but cheaper
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		translation(): vec3
+		/**
+		 * Set the matrix's translation component, i.e where the local origin ends up, while keeping the linear part (rotation, scale, skew) intact. Omitted components default to 0, so `.setTranslation()` clears the translation, after which `.point()` behaves like `.metric()`
+		 * 
+		 * For perspective transforms, the third component is the perspective value `w`. In particular, setting it to 0 places the perspective origin (camera) at the local origin
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		setTranslation(x?: number, y?: number, z?: number): void
+		setTranslation(xyz?: vec3): void
 		/**
 		 * Reset the 2D transform to a matrix defined by the 9 values, or the default matrix (where (0,0) is the bottom-left and (1,1) is the top right)
 		 * 
@@ -927,6 +951,17 @@ declare global{
 		metricFrom(x: number, y: number): never
 		metricFrom(xy: vec2): never
 		/**
+		 * Returns the matrix's translation component `(g, h)`, i.e where the local origin `(0, 0, 0)` ends up. Equivalent to `.point(0, 0, 0)`, but cheaper
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		translation(): vec2
+		/**
+		 * Set the matrix's translation component, i.e where the local origin ends up, while keeping the linear part (rotation, scale, skew) intact. Omitted components default to 0, so `.setTranslation()` clears the translation, after which `.point()` behaves like `.metric()`
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		setTranslation(x?: number, y?: number): void
+		setTranslation(xy?: vec2): void
+		/**
 		 * Reset the 3D transform to a matrix defined by the 8 values, or the default matrix (where (0,0,z) is the bottom-left and (1,1,z) is the top right for any z)
 		 * 
 		 * 
@@ -983,6 +1018,19 @@ declare global{
 		 */
 		metricFrom(x: number, y: number, z: number): vec3
 		metricFrom(xyz: vec3): vec3
+		/**
+		 * Returns the matrix's translation component `(j, k, l)`, i.e where the local origin `(0, 0, 0)` ends up. Equivalent to `.point(0, 0, 0)`, but cheaper
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		translation(): vec3
+		/**
+		 * Set the matrix's translation component, i.e where the local origin ends up, while keeping the linear part (rotation, scale, skew) intact. Omitted components default to 0, so `.setTranslation()` clears the translation, after which `.point()` behaves like `.metric()`
+		 * 
+		 * For perspective transforms, the third component is the perspective value `w`. In particular, setting it to 0 places the perspective origin (camera) at the local origin
+		 * @performance This method is CPU-logic, very fast and usually inlined
+		 */
+		setTranslation(x?: number, y?: number, z?: number): void
+		setTranslation(xyz?: vec3): void
 		/**
 		 * Reset the 3D transform to a matrix defined by the 12 values, or the default matrix (where (0,0,1) is the bottom-left and (1,1,1) is the top right, and the vanishing point, which is in the Z+ direction, is at the bottom left)
 		 * 

@@ -362,7 +362,7 @@ declare global{
 	 * - Accumulated mouse movement and wheel deltas (`.mouse`, `.wheel`)
 	 * - Pointers (`.pointer(id)`). ID 0 is the main mouse pointer (also accessible via `.cursor`), 1+ are other pointers such as fingers or pens
 	 * - Gamepads (`.gamepad(id)`). The oldest connected gamepad is also accessible via `.primaryGamepad`
-	 * - Device orientation and motion (`.orientation`, `.transientVelocity`)
+	 * - Device orientation and motion (`.orientation`)
 	 *
 	 * The main context, `ictx`, is fed directly from DOM events. New contexts can be created with `InputContext()` and are fed by you
 	 *
@@ -416,7 +416,7 @@ declare global{
 		reset(): void
 		/** Clear all input state (keys, pointers, gamepads) on this context, firing relevant events. This does not reset accumulated deltas (see `.calibrate()`) */
 		clear(): void
-		/** Reset the accumulated deltas `.mouse`, `.wheel` and `.orientation` to 0 */
+		/** Reset the accumulated deltas `.mouse`, `.wheel` to 0 and `.orientation` to the identity matrix */
 		calibrate(): void
 		/** Reset the entire context, equivalent to calling `.reset()`, then `.clear()` and `.calibrate()` but faster */
 		resetAll(): void
@@ -526,10 +526,9 @@ declare global{
 		onMouse(fn: (dx: number, dy: number, ictx: InputContext) => vec2 | null | void): void
 		/**
 		 * Listen for device orientation changes. See `InputContext.orientation`
-		 * @param t The change in orientation (which has already been applied to `.orientation`)
-		 * @param v The device's transient velocity. See `InputContext.transientVelocity`
+		 * @param t The change in orientation and/or motion (which has already been applied to `.orientation`). Its translation component (`t.translation()`) is the device's acceleration since the last event, if any
 		 */
-		onOrientation(fn: (t: Transform3D, v: vec3) => any): void
+		onOrientation(fn: (t: Transform3D) => any): void
 
 		/**
 		 * Set the state of a key, firing listeners on this context and propagating to the chain. See `KEY` and `MOUSE` for key IDs. Key IDs are in the range [0, 65535]
@@ -580,18 +579,21 @@ declare global{
 		/**
 		 * Accumulated device orientation (for devices with an orientation sensor, e.g phones), as a rotation from the orientation the device had when the first event was received. Use `.orientation.reset()` to recenter
 		 *
-		 * To make a 3D camera follow the device, use `ctx3.transformInverse(ictx.orientation)`
+		 * Its translation component (`.orientation.translation()`, i.e `.j`, `.k`, `.l`) holds the accumulated device acceleration (from its accelerometer, if available), which serves as an estimate of the device's velocity. Since it is an integral of noisy sensor data, it drifts over time: use `.dampenVelocity()` to keep it in check, or `.orientation.setTranslation()` to set it directly
+		 *
+		 * To make a 3D camera follow the device's rotation, use `ctx3.transformInverse(ictx.orientation)`. To ignore the velocity component when doing so, first clear it with `.dampenVelocity()` or use a copy, e.g `const o = ictx.orientation.sub(); o.setTranslation()`
 		 */
 		orientation: Transform3D
 		/**
-		 * An estimate of the device's current velocity, derived from its accelerometer (if available), relative to the device's current orientation. The estimate decays quickly towards 0 and is only accurate for short, sudden movements (e.g shaking or a quick tilt), not for tracking actual position over time
+		 * Scale the velocity estimate held in `.orientation`'s translation component by `factor`, leaving the rotation untouched. Call it regularly (e.g every frame with `factor = k ** dt` for some `0 < k < 1`) to counteract drift, letting the estimate decay towards 0 when the device is at rest
+		 * @param factor The factor to multiply the velocity by. Default: `0` (reset the velocity to 0)
+		 * @performance This method is CPU-arithmetic, very fast and usually inlined
 		 */
-		transientVelocity: vec3
+		dampenVelocity(factor?: number): void
 		/**
-		 * Fire a device orientation event, applying `t` to `.orientation`, firing listeners on this context and propagating to the chain
-		 * @param v New value for `.transientVelocity`. If not specified, the velocity is left unchanged
+		 * Fire a device orientation/motion event, applying `t` to `.orientation` (with `.orientation.transform(t)`), firing listeners on this context and propagating to the chain. Motion is expressed as `t`'s translation component, which is accumulated into `.orientation`'s velocity estimate (see `.orientation`)
 		 */
-		fireOrientation(t: Transform3D, v?: vec3 | null): void
+		fireOrientation(t: Transform3D): void
 	}
 	/**
 	 * Create a new, empty input context. It is not connected to anything: feed it events with `setKey()`, `setPointer()`, etc..., or chain it from another context (see `InputContext.next`, `InputContext.onKeyUpdate()`)
