@@ -544,7 +544,7 @@ class Ictx extends BitField{
 		if(a) a.push(fn)
 		else this.#kcbs.set(axis, [fn])
 	}
-	onKeyPress(key, fn, onRelease = false){ let prev = false; this.onKey(key, (down,k) => (((prev == onRelease) & ((prev = down) === !onRelease)) && fn(k), onRelease)) }
+	onKeyPress(key, fn, onRelease = false){ let prev = false; this.onKey(key, (down,k) => (((prev == onRelease) & ((prev = down) === !onRelease)) && fn(k), false)) }
 	onGamepadButtonPress(key, fn, onRelease = false){ let prev = false; this.onGamepadButton(key, (down,k) => (((prev == onRelease) & ((prev = down) === !onRelease)) && fn(k), onRelease)) }
 	onKeyUpdate(fn){ this.#rkcbs.push(typeof fn == 'function' ? fn : fn.setKey.bind(fn)) }
 	setKey(key, isDown = false, refire = false){
@@ -784,7 +784,7 @@ Gamma.input = ($, can = $.canvas) => {
 			ret = true
 		}else if(document.activeElement != can) ret = false
 		ret ? allowRepeats.set(code) : allowRepeats.unset(code)
-		return ret
+		if(!ret) e.preventDefault()
 	}
 	const onkeyup = e => {
 		const code = overrides[e.code] ?? e.keyCode
@@ -795,7 +795,7 @@ Gamma.input = ($, can = $.canvas) => {
 			ret = true
 		}else if(document.activeElement != can) ret = false
 		allowRepeats.unset(code)
-		return ret
+		if(!ret) e.preventDefault()
 	}
 	const onblur = _ => {
 		if(ignoreBlur) return
