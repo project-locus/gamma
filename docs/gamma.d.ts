@@ -447,7 +447,7 @@ namespace GammaInstance{
 		 */
 		DEPTH32F,
 		/**
-		 * Stencil texture, can be used by targets' `-1` slot to perform stencil testing. Cannot be used by shaders, cannot perform CPU/GPU read/write operations such `readData()` or `pasteData()`
+		 * Stencil surface, can be used by targets' `-1` slot to perform stencil testing. Not a valid format for regular textures.
 		 */
 		STENCIL,
 		/**
@@ -509,7 +509,7 @@ namespace GammaInstance{
 			 * 
 			 * This method is asynchronous due to how GPUs work: The CPU send commands to the GPU, but for performance reasons, the CPU does not wait for the GPU to finish executing those commands before moving on. This means that if we were to read data back immediately, we would have to wait for the GPU to finish all previous commands, which could be very slow. Instead, we issue a command to copy the surface data to a temporary buffer, then later, when that command has finished executing, we copy that temporary buffer to CPU memory and resolve the promise with that data. Despite this, the data is still guaranteed to be from the time readData() was called (i.e any draw operations issued after readData() will not be reflected in the data returned by the promise)
 			 * 
-			 * Note that reading from the main target (the canvas) is not possible. Instead, draw to a separate Drawable, paste it to the main target, and read from the drawable
+			 * Note that reading from the main target (the canvas) is not possible. Instead, draw to a separate Drawable, paste it to the main target, and read from the drawable. It's also not possible to read from multisampled surfaces (you must copy them to a non-multisampled surface or texture first)
 			 * 
 			 * @param x Left edge of area to copy from, in pixels. Default: 0
 			 * @param y Bottom edge of area to copy from, in pixels. Default: 0
@@ -1425,7 +1425,7 @@ namespace GammaInstance{
 		 * - `IF_FURTHER` (1024): Only draw content further than the existing depth value
 		 * - `DEPTH_NEVER` (1536): Never draw (equivalent to `IF_CLOSER | IF_FURTHER`), based on depth
 		 * 
-		 * Note that the stencil operations (IF_SET/IF_UNSET/SET/UNSET/FLIP) only have an effect if the drawable has a stencil buffer (i.e a `Formats.STENCIL` or `Formats.DEPTH32F_STENCIL` target in slot `-1`, or, for the main `ctx`, the `Gamma.STENCIL` flag). Otherwise, the stencil value is always treated as 0 and no operations are performed. Likewise, the depth operations (DEPTH/IF_CLOSER/IF_FURTHER) only have an effect with a depth buffer (`Formats.DEPTH32F` or `Formats.DEPTH32F_STENCIL` in slot `-1`)
+		 * Note that the stencil operations (IF_SET/IF_UNSET/SET/UNSET/FLIP) only have an effect if the drawable has a stencil buffer (i.e a `Formats.STENCIL` or `Formats.DEPTH32F_STENCIL` target in slot `-1`, or, for the main `ctx`, the `Gamma.STENCIL` flag). Otherwise, stencil masks are unused and drawing always happens. Likewise, the depth operations (DEPTH/IF_CLOSER/IF_FURTHER) only have an effect with a depth buffer (`Formats.DEPTH32F` or `Formats.DEPTH32F_STENCIL` in slot `-1`)
 		 * 
 		 * By default, all color channels are enabled and no stencil operations are performed (`R | G | B | A`)
 		 * 

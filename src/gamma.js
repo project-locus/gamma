@@ -1122,7 +1122,10 @@ const performRead = (f, cb, px) => {
 	else{
 		gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack = gl.createBuffer())
 		gl.bufferData(gl.PIXEL_PACK_BUFFER, sz*a, gl.STREAM_READ)
-		if(sz*a > lastPboSize) lastPboSize = sz*a, lastPbo = pack, pboUsed = true
+		if(sz*a > lastPboSize){
+			if(lastPboSize >= 0) gl.deleteBuffer(lastPbo)
+			lastPboSize = -1, lastPbo = pack, pboUsed = true
+		}
 	}
 	cb(loc, fmt, f[2], sz*a)
 	gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, loc, gl.RENDERBUFFER, null)
@@ -1138,9 +1141,11 @@ const performRead = (f, cb, px) => {
 				for(let i = arr.length; i--; ) arr[i] = 1e-19/arr[i]
 			r0(arr)
 			if(pack != lastPbo){
-				if(sz*a > lastPboSize) lastPboSize = sz*a, lastPbo = pack
-				else gl.bindBuffer(gl.PIXEL_PACK_BUFFER, lastPbo)
-			}
+				if(sz*a > lastPboSize){
+					if(lastPboSize >= 0) gl.deleteBuffer(lastPbo)
+					lastPboSize = sz*a, lastPbo = pack
+				}else gl.bindBuffer(gl.PIXEL_PACK_BUFFER, lastPbo), gl.deleteBuffer(pack)
+			}else lastPboSize = sz*a
 			pboUsed = true
 		}
 		r.sync = gl.fenceSync(37143, 0)
@@ -1150,8 +1155,8 @@ const performRead = (f, cb, px) => {
 	})
 }
 function readDataRb(x=0, y=0, w=0, h=0){
+	w = w || this.width; h = h || this.height
 	return performRead(this.f, (loc, f0, f2) => {
-		w = w || this.width; h = h || this.height
 		gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, loc, gl.RENDERBUFFER, this._tex)
 		gl.readPixels(x, y, w, h, f0, f2, 0)
 	}, w*h)
@@ -2141,7 +2146,7 @@ $.onFlush = f => onfl.push(f)
 $.flush = () => {
 	i&&draw()
 	if(pboUsed) pboUsed = false
-	else if(lastPbo){
+	else if(lastPbo && lastPboSize >= 0){
 		gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
 		gl.deleteBuffer(lastPbo)
 		lastPbo = null; lastPboSize = -1
