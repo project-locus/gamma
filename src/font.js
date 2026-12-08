@@ -394,12 +394,12 @@ $.Shader.sdf = (src, o={}) => {
 				const st = new txtstream(q2)
 				let idx = 0
 				if(j<=0){
-					while(idx < q.length){
+					w: while(idx < q.length){
 						const s = q[idx++]
 						if(typeof s=='number'){
 							const v = q[idx++]
 							switch(s){
-								case ADV: idx -= 2; break
+								case ADV: idx -= 2; break w
 								case SH: st.#sh = v; break
 								case GEO: st.#geo = v; break
 								case SC: st.#sc = v; break
@@ -481,12 +481,12 @@ $.Shader.sdf = (src, o={}) => {
 				q.#_f = null; q.#_sh = msdfShader; q.#_sc = 1; q.#_st = 1; q.#_yo = 0
 				q.#_sk = 0; q.#_lsb = 0; q.#_m = true; q.#_arc = 0; q.#_v = DEFAULT_PASSES
 				if(!(q.#len = i < 0 ? 0 : i)){
-					while(idx < q.length){
+					w: while(idx < q.length){
 						const s = q[idx++]
 						if(typeof s=='number'){
 							const v = q[idx++]
 							switch(s){
-								case ADV: idx -= 2; break
+								case ADV: idx -= 2; break w
 								case SH: q.#_sh = v; break
 								case GEO: q.#_geo = v; break
 								case SC: q.#_sc = v; break
