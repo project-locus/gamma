@@ -516,7 +516,7 @@ Gamma.gui = $ => {
 		ctx.drawRect(x*width, 0, w*width, .5, v4p2)
 	}
 
-	const rem = ({target:t}) => (t._field._f&256||(t._field._f|=256,setImmediate(t._field.recalc)), t.remove(), $.setFocused(curf = null))
+	const rem = ({target:t}) => t.parent && (t._field._f&256||(t._field._f|=256,setImmediate(t._field.recalc)), t.remove(), $.setFocused(curf = null))
 	// putting some stuff here allows us to catch system-defined key repeats
 	const keydown = e => {
 		ltf = $.t

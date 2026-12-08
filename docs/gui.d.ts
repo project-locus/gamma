@@ -503,11 +503,11 @@ declare global{
 
 			/** Whether pressing Tab inserts a tab character (when it doesn't call `.tabCb`). Default: `false` */
 			allowTabs: boolean
-			/** If `false`, up/down arrows call `.upArrowCb`/`.downArrowCb` and Shift + up/down arrows move the cursor. If `true`, it's the other way around. Default: `false` */
+			/** If `false`, up/down arrows move the cursor and Shift + up/down arrows call `.upArrowCb`/`.downArrowCb`. If `true`, it's the other way around. Default: `false` */
 			shiftArrows: boolean
 			/** If `false`, Enter inserts a newline (multi-line fields only) and Shift + Enter calls `.enterCb`. If `true`, it's the other way around. Default: `false` */
 			shiftEnter: boolean
-			/** If `false`, Tab calls `.tabCb` and Shift + Tab inserts a tab (if `.allowTabs` is `true`). If `true`, it's the other way around. Default: `false` */
+			/** If `false`, Tab inserts a tab and Shift + Tab calls `.tabCb` (if `.allowTabs` is `true`). If `true`, it's the other way around. Default: `false` */
 			shiftTab: boolean
 			/** Called when the up arrow is pressed. See `.shiftArrows` */
 			upArrowCb: (() => any) | null

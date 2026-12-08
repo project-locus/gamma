@@ -465,8 +465,7 @@ $.Shader.sdf = (src, o={}) => {
 					}else if(typeof s == 'string'){
 						if(!q2.#_m) continue
 						j -= s.length; q2.#len += s.length
-						if(j < 0) q2[q2.length-1] = s.slice(0, j), q2.#len += s.length+j
-						else q2.#len += s.length
+						if(j < 0) q2[q2.length-1] = s.slice(0, j), q2.#len += j
 					}else if(Array.isArray(s)) st.#v = s
 					else if(typeof s == 'object') st.#f = s
 					else if(typeof s == 'boolean') st.#m = s
