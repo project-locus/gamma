@@ -513,6 +513,34 @@ declare global{
 			tabCb: (() => any) | null
 
 			/**
+			 * Whether the browser and OS may assist the user's typing in this field. Setting this to `false` disables spellchecking, autocorrect and automatic capitalization (e.g on mobile keyboards); setting it to `true` enables spellchecking and restores the browser's default autocorrect and capitalization behavior
+			 *
+			 * Spelling mistakes are not underlined, as the field is drawn by Gamma, but the system may still offer corrections and suggestions while typing. Turn this off for things like usernames, code or commands
+			 *
+			 * Default: browser-dependent (usually `true`)
+			 */
+			spellcheck: boolean
+			/**
+			 * The autofill hints for this field, as a list of [`autocomplete` tokens](https://developer.mozilla.org/docs/Web/HTML/Attributes/autocomplete), telling the browser, password manager or on-screen keyboard what kind of value is expected (e.g `['username']`, `['email']`, `['current-password']`, `['one-time-code']`, `['shipping', 'postal-code']`)
+			 *
+			 * Can be assigned either an array of tokens or a single space-separated string. `['off']` asks the browser not to offer autofill, though browsers and password managers may ignore this
+			 *
+			 * Note that hints only affect what is suggested: the field is always a plain text field, so `['current-password']` does not hide the value. Do that in `.transformer` instead
+			 *
+			 * Default: `[]` (no hint, the browser decides)
+			 * @example
+			 * ```js
+			 * const user = GUI.TextField(font, 'Username')
+			 * user.autofill = ['username']
+			 * user.spellcheck = false
+			 * const code = GUI.TextField(font, '6-digit code')
+			 * code.autofill = 'one-time-code'
+			 * ```
+			 */
+			get autofill(): string[]
+			set autofill(a: string[] | string)
+
+			/**
 			 * A function turning the field's value into a `RichText`, called whenever the value, selection or styling changes. This is where you set the font, colors, placeholder text, syntax highlighting, etc...
 			 *
 			 * The returned text should have the same length as the value (see `RichText.index`), so that selection and cursor positions line up. If null, nothing is drawn

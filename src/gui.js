@@ -553,6 +553,7 @@ Gamma.gui = $ => {
 		i.onblur = rem
 		i.onkeydown = keydown
 		i.tabIndex = -1
+		i.name = '_gamma_' + Date.now()
 		i._field = o
 		return i
 	}
@@ -581,6 +582,10 @@ Gamma.gui = $ => {
 		scrollable = null
 		#i
 		constructor(t){ super(); this.#i = crInput(t?'textarea':'input', this); this._f = t }
+		get spellcheck(){ return this.#i.spellcheck }
+		set spellcheck(v){ if(this.#i.spellcheck == (v = !!v)) return; this.#i.spellcheck = v; this.#i.autocapitalize = v ? '' : 'off'; v ? this.#i.removeAttribute('autocorrect') : this.#i.setAttribute('autocorrect', 'off') }
+		get autofill(){ const a = this.#i.autocomplete; return a ? a.split(' ') : [] }
+		set autofill(a){ this.#i.autocomplete = Array.isArray(a) ? a.join(' ') : a }
 		get value(){ return this.#i.value }
 		set value(a){ this.#i.value=a;this._f&256||(this._f|=256,setImmediate(this.recalc)) }
 		get sel0(){ return this.#s }
