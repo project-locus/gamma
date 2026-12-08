@@ -523,11 +523,13 @@ declare global{
 			/**
 			 * The autofill hints for this field, as a list of [`autocomplete` tokens](https://developer.mozilla.org/docs/Web/HTML/Attributes/autocomplete), telling the browser, password manager or on-screen keyboard what kind of value is expected (e.g `['username']`, `['email']`, `['current-password']`, `['one-time-code']`, `['shipping', 'postal-code']`)
 			 *
-			 * Can be assigned either an array of tokens or a single space-separated string. `['off']` asks the browser not to offer autofill, though browsers and password managers may ignore this
+			 * Can be assigned either an array of tokens or a single space-separated string. Two values are special:
+			 * - `['auto']` (or `'auto'`): No hint, the browser decides what to suggest based on the context
+			 * - `[]` (or `''`, `'off'`): Disable autofill. Browsers often ignore `autocomplete="off"` on single-line `<input>`s, so for single-line fields Gamma also switches to a backing element that browsers do not autofill. Enter still won't insert newlines
 			 *
 			 * Note that hints only affect what is suggested: the field is always a plain text field, so `['current-password']` does not hide the value. Do that in `.transformer` instead
 			 *
-			 * Default: `[]` (no hint, the browser decides)
+			 * Default: `['auto']`
 			 * @example
 			 * ```js
 			 * const user = GUI.TextField(font, 'Username')
@@ -535,10 +537,25 @@ declare global{
 			 * user.spellcheck = false
 			 * const code = GUI.TextField(font, '6-digit code')
 			 * code.autofill = 'one-time-code'
+			 * const search = GUI.TextField(font, 'Search')
+			 * search.autofill = []
 			 * ```
 			 */
 			get autofill(): string[]
 			set autofill(a: string[] | string)
+			/**
+			 * Set `.spellcheck` and `.autofill` in one go. Returns `this` for chaining
+			 *
+			 * Calling it with no arguments restores the defaults (spellcheck on, autofill decided by the browser)
+			 * @param spellcheck See `.spellcheck`. Default: `true`
+			 * @param autofill See `.autofill`. Default: `'auto'`
+			 * @example
+			 * ```js
+			 * // A command line: no autocorrect, capitalization or autofill
+			 * const cmd = GUI.TextField(font, '> ').setAccessibility(false, [])
+			 * ```
+			 */
+			setAccessibility(spellcheck?: boolean, autofill?: string[] | string): this
 
 			/**
 			 * A function turning the field's value into a `RichText`, called whenever the value, selection or styling changes. This is where you set the font, colors, placeholder text, syntax highlighting, etc...

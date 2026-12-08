@@ -539,22 +539,26 @@ Gamma.gui = $ => {
 			}
 		}else if(e.keyCode == 13){
 			if((tf._f>>2&1)^e.shiftKey) tf.enterCb?.()
-			else return
+			else if(!(tf._f&4096)) return
 		}else if(e.keyCode == 9){
 			if((tf._f>>3&1)^e.shiftKey) tf.tabCb?.()
 			else if(tf._f&1) tf.insert('\t')
-		}else return
+		}else{
+			if(tf._f&4096) tf._f |= 8192
+			return
+		}
 		e.preventDefault()
 	}
-	const crInput = (type, o) => {
-		const i = document.createElement(type)
+	const crInput = (ml, o) => {
+		const i = document.createElement(ml ? 'textarea' : 'input')
 		// Chrome requires 1px size in order for some features such as copying to work
 		i.style = `width:1px;height:1px;border:0;padding:0;opacity:0;position:fixed;inset:-9px;font-size:16px;font-family:monospace;white-space:nowrap;pointer-events:none`
 		i.onblur = rem
 		i.onkeydown = keydown
 		i.tabIndex = -1
-		i.name = '_gamma_' + Date.now()
+		if(!ml) i.name = '_gamma_' + Date.now()
 		i._field = o
+		if(!i.spellcheck) i.spellcheck = true
 		return i
 	}
 	const v4 = $.vec4
@@ -581,13 +585,29 @@ Gamma.gui = $ => {
 		tabCb = null
 		scrollable = null
 		#i
-		constructor(t){ super(); this.#i = crInput(t?'textarea':'input', this); this._f = t }
+		constructor(t){ super(); this.#i = crInput(t, this); this._f = t }
+		setAccessibility(spellcheck = true, autofill = 'auto'){ this.spellcheck = spellcheck; this.autofill = autofill; return this }
 		get spellcheck(){ return this.#i.spellcheck }
 		set spellcheck(v){ if(this.#i.spellcheck == (v = !!v)) return; this.#i.spellcheck = v; this.#i.autocapitalize = v ? '' : 'off'; v ? this.#i.removeAttribute('autocorrect') : this.#i.setAttribute('autocorrect', 'off') }
-		get autofill(){ const a = this.#i.autocomplete; return a ? a.split(' ') : [] }
-		set autofill(a){ this.#i.autocomplete = Array.isArray(a) ? a.join(' ') : a }
-		get value(){ return this.#i.value }
-		set value(a){ this.#i.value=a;this._f&256||(this._f|=256,setImmediate(this.recalc)) }
+		get autofill(){ const a = this.#i.autocomplete; return a ? a !== 'off' ? a.split(' ') : [] : ['auto'] }
+		set autofill(a){
+			a = Array.isArray(a) ? a.join(' ') : a
+			this.#i.autocomplete = a == 'auto' ? '' : a || 'off'
+			if((this._f&2048)==0){
+				this._f |= 2048
+				this.multiline = false
+			}
+		}
+		get value(){
+			let v = this.#i.value
+			if(this._f&8192 && v.includes('\n')) this.#i.value = v = v.replaceAll('\n',' ')
+			return v
+		}
+		set value(a){
+			this.#i.value = a
+			if(this._f&4096) this._f |= 8192
+			this._f&256||(this._f|=256,setImmediate(this.recalc))
+		}
 		get sel0(){ return this.#s }
 		set sel0(a){
 			a >>>= 0
@@ -677,17 +697,21 @@ Gamma.gui = $ => {
 		get multiline(){return(this._f&2048)!=0}
 		set multiline(a=true){
 			const i = this.#i, v = i.value, f = document.activeElement == i
+			const sp = this.#i.spellcheck, af = this.#i.autocomplete
 			if(a){
 				if(this._f&2048) return
 				this.#p = null
-				this._f|=2304
-				this.#i = crInput('textarea', this)
+				this._f = this._f&~4096 | 2048 | 256
+				this.#i = crInput(true, this)
 			}else{
 				if(!(this._f&2048)) return
 				this.#pa = null
-				this._f=this._f&-2049|256
-				this.#i = crInput('input', this)
+				const special = af == 'off'
+				this._f = this._f&~(2048|4096) | 256 | (special ? 4096 : 0)
+				this.#i = crInput(special, this)
 			}
+			if(!sp) this.spellcheck = false
+			this.#i.autocomplete = af
 			if(f) this.focus = true
 			else i.remove(), curf == i && $.setFocused(curf = null), this._f&256||(this._f|=256,setImmediate(this.recalc))
 			this.#i.value = v
@@ -707,9 +731,9 @@ Gamma.gui = $ => {
 		recalc = () => {
 			const f = this._f
 			if(!(f&256)) return
-			const i = this.#i, s = min(this.#s, this.#e), e = max(this.#s, this.#e)
+			const s = min(this.#s, this.#e), e = max(this.#s, this.#e)
 			this._f = f&-257
-			const v = i.value
+			const v = this.value
 			const p = this.#tr?.(v, this) ?? $.RichText()
 			if(s == e){
 				const p2 = p.slice(s)
@@ -752,6 +776,7 @@ Gamma.gui = $ => {
 			this.invalidate()
 		}
 		insert(t='', off = t.length){
+			if(this._f&4096) t = t.replaceAll('\n',' ')
 			const i = this.#i, s = i.selectionStart
 			i.setRangeText(t, s, i.selectionEnd, 'start')
 			i.selectionStart = i.selectionEnd = this.#s = this.#e = s + off

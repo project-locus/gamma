@@ -73,7 +73,7 @@ const ui = GUI.Layer(
 		}))
 		.add(GUI.Box(GUI.ZStack()
 			.add(GUI.BoxFill(vec4(0,0,0,.5)))
-			.add(GUI.TextField.multiline(font, 'Enter some text').setAutoWidth())
+			.add(GUI.TextField(font, 'Enter some text').setAutoWidth().setAccessibility(false, []))
 		, GUI.BOTTOM, 4, GUI.INHERIT_WIDTH))
 		.add(confetti)
 )
