@@ -524,6 +524,11 @@ globalThis.download = (file, name = file.name) => {
 HTMLCanvasElement.prototype.save = function(t='image/png',q){ return new Promise(r => this.toBlob(r, t, q)) }
 globalThis.hsla = (h,s,l,a=1) => {
 	h *= 1/30; h %= 12; h += (h<0)*12
-	const f = s*(l<.5?l:1-l)
-	return vec4(max(0, l-f*max(3-abs(h-6),-1)),max(0, l-f*max(3-abs(h+(h<4)*12-10),-1)),max(0, l-f*max(3-abs(h-(h>=8)*12-2),-1)),a)
+	const f = s * (l<.5?l:1-l)
+	return vec4(
+		l-f*min(1,max(-1,3-abs(h-6))),
+		l-f*min(1,max(-1,3-abs(h+(h<4)*12-10))),
+		l-f*min(1,max(-1,3-abs(h-(h>=8)*12-2))),
+		a
+	)
 }}
