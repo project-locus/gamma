@@ -580,8 +580,6 @@ $.Shader.sdf = (src, o={}) => {
 							case LSB: this.#lsb = v; break
 							case ARC: this.#arc = v; break
 						}
-					}else if(typeof s == 'string'){
-						if(q.#_m) q.#len += s.length
 					}else if(Array.isArray(s)) this.#v = s
 					else if(typeof s == 'boolean') this.#m = s
 					else if(typeof s == 'object') this.#f = s
@@ -715,12 +713,12 @@ $.Shader.sdf = (src, o={}) => {
 							case ADV:
 								if(ar){
 									if(sk) ctx.skew(-sk,0)
-									const r = .5/ar, d = v*ar*2
+									const r = .5/ar, d = v*st*ar*2
 									ctx.rotate(ea)
 									ctx.translate(sin(d)*r, (1-cos(d))*r)
 									ctx.rotate(-d); ea = 0
 									if(sk) ctx.skew(sk,0)
-								}else ctx.translate(v, 0)
+								}else ctx.translate(v*st, 0)
 								last = -1
 								continue w
 							case SC:
@@ -895,7 +893,7 @@ $.Shader.sdf = (src, o={}) => {
 								const s1 = q2[i0++]
 								switch(s){
 									case ADV:
-										w += s1
+										w += s1*chw
 										last = -1
 										if(w > (maxW - (sepw - (cmap?.get(t.sep.codePointAt() + last*16777216)??0))*chw) || !canBreak) break
 										_i0 = i0-2, _i1 = 0; ptext = true

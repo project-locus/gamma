@@ -516,7 +516,7 @@ Gamma.gui = $ => {
 		ctx.drawRect(x*width, 0, w*width, .5, v4p2)
 	}
 
-	const rem = ({target:t}) => t.parent && (t._field._f&256||(t._field._f|=256,setImmediate(t._field.recalc)), t.remove(), $.setFocused(curf = null))
+	const rem = ({target:t}) => (t === curf) && (t._field._f&256||(t._field._f|=256,setImmediate(t._field.recalc)), t.remove(), $.setFocused(curf = null))
 	// putting some stuff here allows us to catch system-defined key repeats
 	const keydown = e => {
 		ltf = $.t
@@ -554,7 +554,6 @@ Gamma.gui = $ => {
 		i.onkeydown = keydown
 		i.tabIndex = -1
 		i._field = o
-		document.documentElement.append(i)
 		return i
 	}
 	const v4 = $.vec4
@@ -761,7 +760,7 @@ Gamma.gui = $ => {
 				$.setFocused(curf)
 				ltf = $.t
 				this._f&256||(this._f|=256,setImmediate(this.recalc))
-			}else if(curf == this.#i) curf.remove(), $.setFocused(curf = null)
+			}else if(curf == this.#i){ const c = curf; curf = null; c.remove(), $.setFocused(null) }
 		}
 		autoWidth = false
 		setAutoWidth(b=true){ this.autoWidth=b; return this }
