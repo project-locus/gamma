@@ -982,6 +982,23 @@ namespace GammaInstance{
 	}
 	interface Transformable2Dto2D{
 		/**
+		 * Raise this transformation matrix to the power `p`, in-place: `t.pow(2)` is equivalent to `t.transform(t)`, `t.pow(-1)` inverts `t`, and `t.pow(0.5)` gives the matrix that applied twice equals the original (e.g half of a rotation, scale and translation). Fractional powers interpolate a transform smoothly from the identity (`p = 0`) to itself (`p = 1`), e.g for animation
+		 *
+		 * Non-integer powers use the principal branch. Rotations and uniform scales map to rotating by `p` times the angle and scaling by `scale^p`, including half-turns (rotated counter-clockwise if ambiguous). Matrices with no real non-integer power (negative or zero determinant, or a non-rotation with a negative eigenvalue) become all `NaN`
+		 * @param p The power. Any finite number
+		 * @param eps Desired relative accuracy of the result. Default: 1e-15
+		 * @performance This method is CPU-arithmetic and does not allocate. Integers use repeated squaring, rotations/uniform scales are closed-form, other fractional powers take a few square roots followed by a short series
+		 */
+		pow(p: number, eps?: number): void
+		/**
+		 * Calculates the inverse of this matrix, modifying it in-place
+		 * 
+		 * Equivalent to `this.pow(-1)`
+		 * 
+		 * @performance This method is CPU-arithmetic, fast and usually inlined, however a 2x2 matrix inversion is slightly more expensive than a normal transformation as it involves a division
+		 */
+		invert(): void
+		/**
 		 * Transform a point `(x, y)` by the current transformation matrix, returning the transformed point as an object `{x, y}`
 		 * @performance This method is CPU-arithmetic, very fast and usually inlined
 		 */
@@ -1139,7 +1156,7 @@ namespace GammaInstance{
 		transform(matrix: { a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j?: number, k?: number, l?: number }): void
 		/**
 		 * Apply the inverse of a transformation matrix (see `.transform()`). `t.transform(m); t.transformInverse(m)` leaves `t` unchanged
-		 * @performance This method is CPU-arithmetic, fast and usually inlined, however it involves a 3x3 matrix inversion
+		 * @performance This method is CPU-arithmetic, fast and usually inlined, however it involves a 3x3 matrix inversion (the inversion itself is slightly more expensive than a normal transformation as it involves a division)
 		 */
 		transformInverse(a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j?: number, k?: number, l?: number): void
 		transformInverse(matrix: { a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j?: number, k?: number, l?: number }): void
@@ -1294,6 +1311,23 @@ namespace GammaInstance{
 		unproject(xy: vec2): vec3
 	}
 	interface Transformable3Dto3D{
+		/**
+		 * Raise this transformation matrix to the power `p`, in-place: `t.pow(2)` is equivalent to `t.transform(t)`, `t.pow(-1)` inverts `t`, and `t.pow(0.5)` gives the matrix that applied twice equals the original. Fractional powers interpolate a transform smoothly from the identity (`p = 0`) to itself (`p = 1`); for rotation + uniform scale + translation this is a screw motion
+		 *
+		 * Non-integer powers use the principal branch. Rotations with uniform scale map to rotating by `p` times the angle around the same axis and scaling by `scale^p`, including half-turns. Matrices with no real non-integer power (negative or zero determinant, or a non-rotation with a negative eigenvalue) become all `NaN`
+		 * @param p The power. Any finite number
+		 * @param eps Desired relative accuracy of the result. Default: 1e-15
+		 * @performance This method is CPU-arithmetic and does not allocate. Integers use repeated squaring, rotations/uniform scales are closed-form, other fractional powers take a few matrix square roots (Denman–Beavers) followed by a short series, and are therefore significantly slower
+		 */
+		pow(p: number, eps?: number): void
+		/**
+		 * Calculates the inverse of this matrix, modifying it in-place
+		 * 
+		 * Equivalent to `this.pow(-1)`
+		 * 
+		 * @performance This method is CPU-arithmetic, fast and usually inlined, however a 3x3 matrix inversion is slightly more expensive than a normal transformation as it involves a division
+		 */
+		invert(): void
 		/**
 		 * Transform a point `(x, y, z)` by the current transformation matrix, returning the transformed point as an object `{x, y, z}`
 		 * @performance This method is CPU-arithmetic, very fast and usually inlined

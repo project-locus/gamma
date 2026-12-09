@@ -4,7 +4,7 @@ const $ = globalThis
 Math.PI2 ??= Math.PI*2
 Math.HALF_SQRT3 ??= .8660254037844386
 Math.clamp ??= (v, m, M) => v<m?m:v>M?M:v
-const { clz32, cos, sin, min, round } = Math
+const { clz32, cos, sin, min, max, round, floor, abs, sqrt, cbrt, exp, expm1, log, log1p, atan2 } = Math
 if(!('setImmediate' in $)){
 	let base = 0, cur = 0, queue = [], m = new MessageChannel();
 	m.port1.onmessage = () => {
@@ -249,14 +249,71 @@ class t2D{
 		this.c = A*c+C*d; this.d = B*c+D*d
 		this.e += A*e+C*f; this.f += B*e+D*f
 	}
+	invert(){
+		const {a,b,c,d,e,f} = this
+		const i_det = 1/(a*d-b*c)
+		this.a = d*i_det; this.b = -b*i_det
+		this.c = -c*i_det; this.d = a*i_det
+		this.e = (c * f - d * e) * i_det
+		this.f = (b * e - a * f) * i_det
+	}
 	transformInverse(a,b,c,d,e=0,f=0){
-		if(typeof a=='object')({a,b,c,d,e,f}=a)
+		if(typeof a=='object')({a,b,c,d,e=0,f=0}=a)
 		const i_det = 1/(a*d-b*c)
 		const A=this.a,B=this.b,C=this.c,D=this.d
 		this.a = (A*d-C*b)*i_det; this.b = (B*d-D*b)*i_det
 		this.c = (C*a-A*c)*i_det; this.d = (D*a-B*c)*i_det
 		const e2 = (c * f - d * e) * i_det, f2 = (b * e - a * f) * i_det
 		this.e += A*e2+C*f2; this.f += B*e2+D*f2
+	}
+	pow(p, eps=1e-15){
+		const {a,b,c,d,e,f} = this
+		if(Number.isInteger(p)){
+			pm2.reset(a,b,c,d,e,f)
+			this.a=this.d=1; this.b=this.c=this.e=this.f=0
+			return ipow(this, pm2, p)
+		}
+		// Rotation + uniform scale: complex power z^p, translation (z^p-1)/(z-1)*t
+		const tl = (1.5e-14+eps*.01)*(abs(a)+abs(b)+abs(c)+abs(d))
+		if(abs(a-d)<=tl && abs(b+c)<=tl){
+			const zr = (a+d)*.5, zi = (b-c)*.5+0, L = log1p((zr-1)*(zr+1)+zi*zi)*.5, th = atan2(zi, zr)
+			const m = exp(p*L), x = m*cos(p*th), y = m*sin(p*th)
+			gzp(L, th, p)
+			this.a = this.d = x; this.b = y; this.c = -y
+			this.e = gre*e-gim*f; this.f = gre*f+gim*e
+			return
+		}
+		// No real solution: negative/zero determinant (negative real eigenvalue or singular)
+		if(!(a*d-b*c > 0)){ this.a=this.b=this.c=this.d=this.e=this.f=NaN; return }
+		// General: M^p = (M^(r/2^k))^(2^k) * M^n, with p = n+r and |r| <= 1/2
+		const n = round(p); p -= n
+		pm2.reset(a,b,c,d,e,f)
+		let A=a,B=b,C=c,D=d,E=e,F=f,r=0,x0,x1,e1,e2,be
+		for(;;){
+			x0 = A-1; x1 = D-1; e1 = x0+x1; e2 = x0*x1-B*C
+			be = 2*max(abs(e1), sqrt(abs(e2)*.5)) // bounds the spectral radius of A-I
+			if(be <= .3) break
+			const s = sqrt(A*D-B*C), t = A+D+2*s
+			if(!(t > 0) || ++r > 64){ this.a=this.b=this.c=this.d=this.e=this.f=NaN; return }
+			const q = 1/sqrt(t)
+			A = (A+s)*q; B *= q; C *= q; D = (D+s)*q
+			const u = A+1, v = D+1, id = 1/(u*v-B*C), E1 = (v*E-C*F)*id
+			F = (u*F-B*E)*id; E = E1
+		}
+		// (1+x)^p and ((1+x)^p-1)/x as series, reduced mod the characteristic polynomial of X = A-I
+		const nX = max(abs(x0)+abs(C), abs(B)+abs(x1)), tol = eps*(1-be)*.25*(1+nX)
+		let f0=0,f1=0,g0=0,g1=0,u=1,v=0,bf=1,bg=p,sm=0
+		for(let j=0; j<200; j++){
+			f0 += bf*u; f1 += bf*v; g0 += bg*u; g1 += bg*v
+			if((abs(bf)+abs(bg))*(abs(u)+abs(v)*nX) <= tol){ if(++sm>1) break }else sm = 0
+			const w = -v*e2; v = u+v*e1; u = w
+			if(!u && !v) break
+			bf *= (p-j)/(j+1); bg *= (p-j-1)/(j+2)
+		}
+		this.a = f0+f1*x0; this.b = f1*B; this.c = f1*C; this.d = f0+f1*x1
+		this.e = g0*E+g1*(x0*E+C*F); this.f = g0*F+g1*(B*E+x1*F)
+		while(r--) this.transform(this)
+		if(n) ipow(this, pm2, n)
 	}
 	skew(x=0, y=0){
 		const {a,b,c,d} = this
@@ -342,7 +399,7 @@ class t2t3D{
 		this.g += A*e+D*f; this.h += B*e+E*f; this.i += C*e+F*f
 	}
 	transformInverse(a,b,c,d,e=0,f=0){
-		if(typeof a=='object')({a,b,c,d,e,f}=a)
+		if(typeof a=='object')({a,b,c,d,e=0,f=0}=a)
 		const i_det = 1/(a*d-b*c)
 		const A=this.a,B=this.b,C=this.c,D=this.d,E=this.e,F=this.f
 		this.a = (A*d-D*b)*i_det; this.b = (B*d-E*b)*i_det; this.c = (C*d-F*b)*i_det
@@ -486,14 +543,8 @@ class t3t2D{
 		this.g += A*j+C*k+E*l; this.h += B*j+D*k+F*l
 	}
 	transformInverse(a,b,c,d,e,f,g,h,i,j=0,k=0,l=0){
-		if(typeof a=='object')({a,b,c,d,e,f,g,h,i,j,k,l}=a)
-		const m = e*i-f*h, n = c*h-b*i, o = b*f-c*e
-		const i_det = 1/(a*m + d*n + g*o)
-		const a1 = (e*i - f*h) * i_det, b1 = (c*h - b*i) * i_det, c1 = (b*f - c*e) * i_det
-		const d1 = (f*g - d*i) * i_det, e1 = (a*i - c*g) * i_det, f1 = (c*d - a*f) * i_det
-		const g1 = (d*h - e*g) * i_det, h1 = (b*g - a*h) * i_det, i1 = (a*e - b*d) * i_det
-		const j1 = -(a1*j + d1*k + g1*l), k1 = -(b1*j + e1*k + h1*l), l1 = -(c1*j + f1*k + i1*l)
-		return this.transform(a1,b1,c1,d1,e1,f1,g1,h1,i1,j1,k1,l1)
+		pm3.reset(a,b,c,d,e,f,g,h,i,j,k,l); pm3.invert()
+		this.transform(pm3)
 	}
 	box(x=0,y=0,z=0,w=1,h=w,d=w){
 		this.g+=x*this.a+y*this.c+z*this.e
@@ -651,15 +702,110 @@ class t3D{
 		this.g = A*g+D*h+G*i; this.h = B*g+E*h+H*i; this.i = C*g+F*h+I*i
 		this.j += A*j+D*k+G*l; this.k += B*j+E*k+H*l; this.l += C*j+F*k+I*l
 	}
-	transformInverse(a,b,c,d,e,f,g,h,i,j=0,k=0,l=0){
-		if(typeof a=='object')({a,b,c,d,e,f,g,h,i,j,k,l}=a)
+	invert(){
+		const {a,b,c,d,e,f,g,h,i,j,k,l} = this
 		const m = e*i-f*h, n = c*h-b*i, o = b*f-c*e
 		const i_det = 1/(a*m + d*n + g*o)
-		const a1 = (e*i - f*h) * i_det, b1 = (c*h - b*i) * i_det, c1 = (b*f - c*e) * i_det
-		const d1 = (f*g - d*i) * i_det, e1 = (a*i - c*g) * i_det, f1 = (c*d - a*f) * i_det
-		const g1 = (d*h - e*g) * i_det, h1 = (b*g - a*h) * i_det, i1 = (a*e - b*d) * i_det
-		const j1 = -(a1*j + d1*k + g1*l), k1 = -(b1*j + e1*k + h1*l), l1 = -(c1*j + f1*k + i1*l)
-		return this.transform(a1,b1,c1,d1,e1,f1,g1,h1,i1,j1,k1,l1)
+		this.a = (e*i - f*h) * i_det; this.b = (c*h - b*i) * i_det; this.c = (b*f - c*e) * i_det
+		this.d = (f*g - d*i) * i_det; this.e = (a*i - c*g) * i_det; this.f = (c*d - a*f) * i_det
+		this.g = (d*h - e*g) * i_det; this.h = (b*g - a*h) * i_det; this.i = (a*e - b*d) * i_det
+		this.j = -(this.a*j + this.d*k + this.g*l); this.k = -(this.b*j + this.e*k + this.h*l); this.l = -(this.c*j + this.f*k + this.i*l)
+	}
+	transformInverse(a,b,c,d,e,f,g,h,i,j,k,l){
+		pm3.reset(a,b,c,d,e,f,g,h,i,j,k,l); pm3.invert()
+		this.transform(pm3)
+	}
+	pow(p, eps=1e-15){
+		const {a,b,c,d,e,f,g,h,i,j,k,l} = this
+		if(Number.isInteger(p)){
+			pm3.reset(a,b,c,d,e,f,g,h,i,j,k,l)
+			this.reset()
+			return ipow(this, pm3, p)
+		}
+		const det = a*(e*i-h*f) + d*(h*c-b*i) + g*(b*f-e*c)
+		// No real solution: negative/zero determinant (negative real eigenvalue or singular)
+		if(!(det > 0)) return nan3(this)
+		const s = cbrt(det), s2 = s*s, tl = (1.5e-14+eps*.01)*s2
+		if(abs(a*a+b*b+c*c-s2)<=tl && abs(d*d+e*e+f*f-s2)<=tl && abs(g*g+h*h+i*i-s2)<=tl && abs(a*d+b*e+c*f)<=tl && abs(a*g+b*h+c*i)<=tl && abs(d*g+e*h+f*i)<=tl){
+			// Rotation + uniform scale: screw motion. Axis/angle via quaternion (Shepperd)
+			const is = 1/s, T = a+e+i
+			let w, x, y, z, q
+			if(T>=a && T>=e && T>=i){ w = .5*sqrt(1+T*is); q = .25*is/w; x = (f-h)*q; y = (g-c)*q; z = (b-d)*q }
+			else if(a>=e && a>=i){ x = .5*sqrt(1+(a-e-i)*is); q = .25*is/x; w = (f-h)*q; y = (d+b)*q; z = (g+c)*q }
+			else if(e>=i){ y = .5*sqrt(1+(e-a-i)*is); q = .25*is/y; w = (g-c)*q; x = (d+b)*q; z = (h+f)*q }
+			else{ z = .5*sqrt(1+(i-a-e)*is); q = .25*is/z; w = (b-d)*q; x = (g+c)*q; y = (h+f)*q }
+			if(w < 0) w = -w, x = -x, y = -y, z = -z
+			const vn = sqrt(x*x+y*y+z*z), iv = vn ? 1/vn : 0, nx = vn ? x*iv : 1, ny = y*iv, nz = z*iv
+			const Ls = log(det)/3, sp = exp(p*Ls), th = 2*atan2(vn, w), al = p*th
+			const ca = cos(al), sa = sin(al), sh = sin(al*.5), oc = 2*sh*sh
+			gzp(Ls, th, p)
+			// t' = g(s)*t_axial + g(s*e^(i*th)) applied in the rotation plane
+			const tn = (nx*j+ny*k+nz*l)*((Ls ? expm1(p*Ls)/expm1(Ls) : p)-gre)
+			this.a = sp*(ca+oc*nx*nx); this.b = sp*(sa*nz+oc*nx*ny); this.c = sp*(oc*nx*nz-sa*ny)
+			this.d = sp*(oc*nx*ny-sa*nz); this.e = sp*(ca+oc*ny*ny); this.f = sp*(sa*nx+oc*ny*nz)
+			this.g = sp*(sa*ny+oc*nx*nz); this.h = sp*(oc*ny*nz-sa*nx); this.i = sp*(ca+oc*nz*nz)
+			this.j = gre*j+gim*(ny*l-nz*k)+tn*nx
+			this.k = gre*k+gim*(nz*j-nx*l)+tn*ny
+			this.l = gre*l+gim*(nx*k-ny*j)+tn*nz
+			return
+		}
+		// General: M^p = (M^(r/2^k))^(2^k) * M^n, with p = n+r and |r| <= 1/2
+		const n = round(p); p -= n
+		pm3.reset(a,b,c,d,e,f,g,h,i,j,k,l)
+		let A=a,B=b,C=c,D=d,E=e,F=f,G=g,H=h,I=i,J=j,K=k,L=l,r=0,x0,x4,x8,e1,e2,e3,be
+		for(;;){
+			x0 = A-1; x4 = E-1; x8 = I-1
+			e1 = x0+x4+x8; e2 = x0*x4-D*B + x0*x8-G*C + x4*x8-H*F
+			e3 = x0*(x4*x8-H*F) + D*(H*C-B*x8) + G*(B*F-x4*C)
+			be = 2*max(abs(e1), sqrt(abs(e2)), cbrt(abs(e3)*.5)) // bounds the spectral radius of A-I
+			if(be <= .3) break
+			if(++r > 64) return nan3(this)
+			// Principal square root: scaled product-form Denman–Beavers
+			let m0=A,m1=B,m2=C,m3=D,m4=E,m5=F,m6=G,m7=H,m8=I,y0=A,y1=B,y2=C,y3=D,y4=E,y5=F,y6=G,y7=H,y8=I,dl=Infinity
+			for(let it=0;; it++){
+				const c0 = m4*m8-m7*m5, c1 = m7*m2-m1*m8, c2 = m1*m5-m4*m2, dt = m0*c0+m3*c1+m6*c2
+				const mu = dl > .1 ? abs(dt)**(-1/6) : 1, mm = .25*mu*mu, id = 1/(dt*mu*mu), hm = .5*mu
+				const w0=c0*id, w1=c1*id, w2=c2*id, w3=(m6*m5-m3*m8)*id, w4=(m0*m8-m6*m2)*id, w5=(m3*m2-m0*m5)*id, w6=(m3*m7-m6*m4)*id, w7=(m6*m1-m0*m7)*id, w8=(m0*m4-m3*m1)*id
+				const z0=hm*(y0+y0*w0+y3*w1+y6*w2), z1=hm*(y1+y1*w0+y4*w1+y7*w2), z2=hm*(y2+y2*w0+y5*w1+y8*w2)
+				const z3=hm*(y3+y0*w3+y3*w4+y6*w5), z4=hm*(y4+y1*w3+y4*w4+y7*w5), z5=hm*(y5+y2*w3+y5*w4+y8*w5)
+				y6=hm*(y6+y0*w6+y3*w7+y6*w8); y7=hm*(y7+y1*w6+y4*w7+y7*w8); y8=hm*(y8+y2*w6+y5*w7+y8*w8)
+				y0=z0; y1=z1; y2=z2; y3=z3; y4=z4; y5=z5
+				m0=.5+mm*m0+.25*w0; m1=mm*m1+.25*w1; m2=mm*m2+.25*w2
+				m3=mm*m3+.25*w3; m4=.5+mm*m4+.25*w4; m5=mm*m5+.25*w5
+				m6=mm*m6+.25*w6; m7=mm*m7+.25*w7; m8=.5+mm*m8+.25*w8
+				const dn = max(abs(m0-1),abs(m4-1),abs(m8-1),abs(m1),abs(m2),abs(m3),abs(m5),abs(m6),abs(m7))
+				if(dn <= eps*.01 || dn >= dl && dn < 1e-4) break
+				if(it > 50) return nan3(this) // eigenvalues on the negative real axis
+				dl = dn
+			}
+			A=y0; B=y1; C=y2; D=y3; E=y4; F=y5; G=y6; H=y7; I=y8
+			// Translation of the root: (S+I)^-1 t
+			const u0 = A+1, u4 = E+1, u8 = I+1, k0 = u4*u8-H*F, k1 = H*C-B*u8, k2 = B*F-u4*C, id = 1/(u0*k0+D*k1+G*k2)
+			const J1 = (k0*J+(G*F-D*u8)*K+(D*H-G*u4)*L)*id, K1 = (k1*J+(u0*u8-G*C)*K+(G*B-u0*H)*L)*id
+			L = (k2*J+(D*C-u0*F)*K+(u0*u4-D*B)*L)*id; J = J1; K = K1
+		}
+		// (1+x)^p and ((1+x)^p-1)/x as series, reduced mod the characteristic polynomial of X = A-I
+		const q0=x0*x0+D*B+G*C, q1=B*x0+x4*B+H*C, q2=C*x0+F*B+x8*C
+		const q3=x0*D+D*x4+G*F, q4=B*D+x4*x4+H*F, q5=C*D+F*x4+x8*F
+		const q6=x0*G+D*H+G*x8, q7=B*G+x4*H+H*x8, q8=C*G+F*H+x8*x8
+		const nX = max(abs(x0)+abs(D)+abs(G), abs(B)+abs(x4)+abs(H), abs(C)+abs(F)+abs(x8)), tol = eps*(1-be)*.25*(1+nX)
+		let f0=0,f1=0,f2=0,g0=0,g1=0,g2=0,u=1,v=0,w=0,bf=1,bg=p,sm=0
+		for(let t=0; t<200; t++){
+			f0 += bf*u; f1 += bf*v; f2 += bf*w; g0 += bg*u; g1 += bg*v; g2 += bg*w
+			if((abs(bf)+abs(bg))*(abs(u)+(abs(v)+abs(w)*nX)*nX) <= tol){ if(++sm>1) break }else sm = 0
+			const u1 = w*e3, v1 = u-w*e2; w = v+w*e1; u = u1; v = v1
+			if(!u && !v && !w) break
+			bf *= (p-t)/(t+1); bg *= (p-t-1)/(t+2)
+		}
+		const t0 = x0*J+D*K+G*L, t1 = B*J+x4*K+H*L, t2 = C*J+F*K+x8*L
+		this.a = f0+f1*x0+f2*q0; this.b = f1*B+f2*q1; this.c = f1*C+f2*q2
+		this.d = f1*D+f2*q3; this.e = f0+f1*x4+f2*q4; this.f = f1*F+f2*q5
+		this.g = f1*G+f2*q6; this.h = f1*H+f2*q7; this.i = f0+f1*x8+f2*q8
+		this.j = g0*J+g1*t0+g2*(x0*t0+D*t1+G*t2)
+		this.k = g0*K+g1*t1+g2*(B*t0+x4*t1+H*t2)
+		this.l = g0*L+g1*t2+g2*(C*t0+F*t1+x8*t2)
+		while(r--) this.transform(this)
+		if(n) ipow(this, pm3, n)
 	}
 	box(x=0,y=0,z=0,w=1,h=w,d=w){
 		this.j+=x*this.a+y*this.d+z*this.g
@@ -714,6 +860,26 @@ class t3D{
 		return _loopBoundary3()
 	}
 }
+const pm2 = new t2D(), pm3 = new t3D()
+// t <- t * b^n, n integer
+const ipow = (t, b, n) => {
+	if(n < 0){ b.invert(); n = -n }
+	for(;;){
+		if(n&1) t.transform(b)
+		if((n = floor(n*.5)) < 1) return
+		b.transform(b)
+	}
+}
+// (gre, gim) = (z^p-1)/(z-1) where log(z) = L + i*t
+let gre = 0, gim = 0
+const gzp = (L, t, p) => {
+	if(!L && !t){ gre = p; gim = 0; return }
+	let s = sin(t*.5)
+	const x = expm1(L)*cos(t)-2*s*s, y = exp(L)*sin(t), id = 1/(x*x+y*y)
+	s = sin(p*t*.5)
+	const X = expm1(p*L)*cos(p*t)-2*s*s, Y = exp(p*L)*sin(p*t)
+	gre = (X*x+Y*y)*id; gim = (Y*x-X*y)*id
+}, nan3 = t => { t.a=t.b=t.c=t.d=t.e=t.f=t.g=t.h=t.i=t.j=t.k=t.l=NaN }
 $.Transform2D = t2D, $.Transform2D.to3D = t2t3D
 $.Transform3D = t3D, $.Transform3D.to2D = t3t2D
 
