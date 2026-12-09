@@ -114,10 +114,10 @@ $.Shader.sdf = (src, o={}) => {
 				while(idx < len){
 					const s = q[idx++]
 					if(typeof s == 'number'){
-						if(s == SC || (s == YO && yo)){
+						if(s == SC){
 							if(!o) o = 1
 							q[idx] *= a
-						}else if(s == ADV && adv) q[idx] *= a
+						}else if((s == ADV && !adv) || (s == YO && !yo)) q[idx] /= a
 						idx++
 					}else if(typeof s == 'string' || typeof s == 'function') if(!o) o = 2
 				}
@@ -722,12 +722,12 @@ $.Shader.sdf = (src, o={}) => {
 								last = -1
 								continue w
 							case SC:
-								const a = v*sc1; sc1 = 1/v; ctx.scale(a); yo *= sc *= sc1; xo *= sc;
+								const a = v*sc1; sc1 = 1/v; ctx.scale(a); sc *= sc1
 								lastSt *= a; ar *= a; sc = v
 								if(font) pxr = pxr0*sc*font.rangeFactor
 								last = -1
 								continue w
-							case YO: yo = v*sc1; xo = yo*sk; last = -1; continue w
+							case YO: yo = v; xo = yo*sk; last = -1; continue w
 							case SH: ctx.shader = v; isSdf = !!v.sdf; break
 							case GEO: ctx.geometry = v; break
 							case ST: st = v; last = -1; continue w
@@ -808,7 +808,7 @@ $.Shader.sdf = (src, o={}) => {
 				let idx = 0, l = ''; i = 0
 				let cmap = null, chw = 1, lastCw = 1, last = -1, w = 0, tainted = false
 				let nt = null, nj = -1
-				while(i < str.length){
+				while(i < str.length || nj >= 0){
 					let j = 0, t = defaultToken
 					let _i0 = q2.length, _w = w, _sh = s2.#sh, _geo = s2.#geo, _sc = s2.#sc, _yo = s2.#yo, _st = s2.#st, _sk = s2.#sk, _lsb = s2.#lsb, _f = s2.#f, _arc = s2.#arc, _v = s2.#v, _m = q2.#_m, _len = q2.#len
 					if(nj >= 0) t = nt, j = nj, nj = -1

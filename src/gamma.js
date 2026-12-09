@@ -1658,13 +1658,12 @@ const x = Object.getOwnPropertyDescriptors({
 		i&&draw()
 		if(lastd == this) lastd = null
 		if(curfb != t._fb) gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, curfb = t._fb), curt=lastd=null
-		if(typeof id == 'number') id = [id>=0?gl.COLOR_ATTACHMENT0+id:gl.DEPTH_STENCIL_ATTACHMENT]
+		if(typeof id == 'number') id = [id>=0?t._fb?gl.COLOR_ATTACHMENT0+id:gl.COLOR:gl.DEPTH_STENCIL_ATTACHMENT]
 		else{
 			const j = []
-			for(const i of id) j.push(i>=0?gl.COLOR_ATTACHMENT0+i:gl.DEPTH_STENCIL_ATTACHMENT)
+			for(const i of id) j.push(i>=0?t._fb?gl.COLOR_ATTACHMENT0+i:gl.COLOR:gl.DEPTH_STENCIL_ATTACHMENT)
 			id = j
 		}
-		if(!t._fb) id.includes(gl.COLOR_ATTACHMENT0) ? (id[0] = gl.COLOR_ATTACHMENT0, id.length = 1) : (id.length = 0)
 		gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER, id)
 	},
 	auto(w, h, msaa=0, ...f){
