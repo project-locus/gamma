@@ -1653,6 +1653,20 @@ const x = Object.getOwnPropertyDescriptors({
 		if(msaa) gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, id, gl.RENDERBUFFER, tex._tex)
 		else gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, id, tex._tex, mip, l)
 	},
+	invalidate(id = 0){
+		const {t} = this
+		i&&draw()
+		if(lastd == this) lastd = null
+		if(curfb != t._fb) gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, curfb = t._fb), curt=lastd=null
+		if(typeof id == 'number') id = [id>=0?gl.COLOR_ATTACHMENT0+id:gl.DEPTH_STENCIL_ATTACHMENT]
+		else{
+			const j = []
+			for(const i of id) j.push(i>=0?gl.COLOR_ATTACHMENT0+i:gl.DEPTH_STENCIL_ATTACHMENT)
+			id = j
+		}
+		if(!t._fb) id.includes(gl.COLOR_ATTACHMENT0) ? (id[0] = gl.COLOR_ATTACHMENT0, id.length = 1) : (id.length = 0)
+		gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER, id)
+	},
 	auto(w, h, msaa=0, ...f){
 		const t = this.t, ret = []
 		for(let i = 1; i < f.length; i++) ret.push(null)

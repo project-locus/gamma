@@ -584,6 +584,23 @@ declare global{
 		 * To make a 3D camera follow the device's rotation, use `ctx3.transformInverse(ictx.orientation)`. To ignore the velocity component when doing so, first clear it with `.dampenVelocity()` or use a copy, e.g `const o = ictx.orientation.sub(); o.setTranslation()`
 		 */
 		orientation: Transform3D
+	/**
+	 * Whether the page is allowed to receive device orientation and motion events, which `.orientation` is built from
+	 *
+	 * This is always `true` on browsers that need no permission for these events. On Safari, it is `false` until a call to `.getOrientationPermission()` succeeds; until then no events arrive and `.orientation` stays unchanged
+	 *
+	 * The permission belongs to the page, so this value is the same on every input context
+	 */
+	readonly orientationPermission: boolean
+	/**
+	 * Ask the user for permission to receive device orientation and motion events (see `.orientationPermission`)
+	 *
+	 * On browsers that need no permission, this resolves to `true` without prompting. On Safari it asks for both orientation and motion access (`DeviceOrientationEvent.requestPermission()` and `DeviceMotionEvent.requestPermission()`), so it must be called from inside a user gesture handler such as a click or tap listener, or the browser rejects the request
+	 *
+	 * Calls made while a request is pending return that same request. Once permission is granted, later calls resolve to `true` straight away; if it was denied, a later call asks again
+	 * @returns A promise resolving to `true` if both orientation and motion access were granted, `false` otherwise
+	 */
+	getOrientationPermission(): Promise<boolean>
 		/**
 		 * Scale the velocity estimate held in `.orientation`'s translation component by `factor`, leaving the rotation untouched. Call it regularly (e.g every frame with `factor = k ** dt` for some `0 < k < 1`) to counteract drift, letting the estimate decay towards 0 when the device is at rest
 		 * @param factor The factor to multiply the velocity by. Default: `0` (reset the velocity to 0)

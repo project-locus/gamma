@@ -469,7 +469,9 @@ class GamepadState extends BitField{
 // Gamepads are BitFields for pressed buttons along with:
 // 	.axis(i) returning {x,y} objects for each stick/axis
 
-const v3z = {x: 0, y: 0, z: 0}
+const anySafari = typeof ApplePaySession != 'undefined'
+const oldSafari = anySafari && !('letterSpacing' in CanvasRenderingContext2D.prototype), ptrlockOpts = !navigator.platform.startsWith('Linux') && typeof netscape == 'undefined' && !oldSafari ? {unadjustedMovement:true} : undefined
+let oriPerm = !anySafari
 class Ictx extends BitField{
 	next = null // for chaining contexts
 	wheel = {x: 0, y: 0} // accumulated wheel delta
@@ -486,7 +488,12 @@ class Ictx extends BitField{
 	#npcbs = []; #ngcbs = []; #dpcbs = []; #dgcbs = []; #ocbs = []
 	#kcbs = new Map()
 	orientation = new Transform3D()
-
+	get orientationPermission(){ return oriPerm === true }
+	getOrientationPermission(){
+		if(oriPerm) return Promise.resolve(oriPerm)
+		let r1, a = window.DeviceOrientationEvent?.requestPermission?.()
+		return oriPerm = window.DeviceMotionEvent?.requestPermission?.()?.then(v => (r1 = v, a)).then(r2 => oriPerm = r1 == 'granted' && r2 == 'granted', () => oriPerm = false) ?? Promise.resolve(false)
+	}
 	// Clears listeners
 	reset(){
 		this.#kcbs.clear(); this.#rkcbs.length = 0
@@ -706,8 +713,6 @@ Gamma.input = ($, can = $.canvas) => {
 	$.KEY = KEY
 	$.GAMEPAD = GAMEPAD
 	$.PointerState = PointerState; $.GamepadState = GamepadState
-	const anySafari = typeof ApplePaySession != 'undefined'
-	const oldSafari = anySafari && !('letterSpacing' in CanvasRenderingContext2D.prototype), ptrlockOpts = !navigator.platform.startsWith('Linux') && typeof netscape == 'undefined' && !oldSafari ? {unadjustedMovement:true} : undefined
 	Object.defineProperty($, 'pointerLock', {
 		get: () => document.pointerLockElement == can,
 		set: v => {
@@ -883,7 +888,6 @@ Gamma.input = ($, can = $.canvas) => {
 		bB = n*det, bE = (a*i-c*g)*det, bH = (b*g-a*h)*det
 		bC = o*det, bF = (c*d-a*f)*det, bI = (a*e-b*d)*det
 	})
-	window.addEventListener('pointerup', () => { window.DeviceOrientationEvent?.requestPermission?.(), window.DeviceMotionEvent?.requestPermission?.() }, {once: true})
 	let lastMotion = NaN, amx = 0, amy = 0, amz = 0
 	window.addEventListener('devicemotion', ev => {
 		let {x,y,z} = ev.acceleration, dt = -.001*(lastMotion-(lastMotion=performance.now()))

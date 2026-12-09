@@ -244,7 +244,7 @@ Gamma.gui = $ => {
 		#values = [null]
 		setValues(a){this.#values=[this.#values[0],...a]}
 		options = 0; format = Formats.RGBA; mipmaps = 1
-		#drw = Drawable(); #drw2 = this.#drw.subPersp()
+		#drw = Drawable(); #drw2 = null
 		replace(other){
 			this.child.removeDependency(this.invalidate)
 			void (this.child = other).addDependency(this.invalidate)
@@ -302,13 +302,16 @@ Gamma.gui = $ => {
 						tex = this.#values[0] = Texture(rw, rh, 1, o, this.format, this.mipmaps)
 						this.#drw.setTarget(0, tex)
 						this.mipmaps = tex.mipmaps; this.format = tex.format
-					}else this.#drw.clear(0, 0, 0, 0)
+					}else{
+						this.#drw.invalidate(0)
+						this.#drw.clear(0, 0, 0, 0)
+					}
 					if(tex.options != o) tex.options = o
 					this.ictx.reset()
 					const irw = 1/this.#rw, irh = 1/this.#rh
 					let ct
 					if(ctx.perspective)
-						(ct = this.#drw2).reset((a-this.#x0*c)*irw,(b-this.#y0*c)*irh,c,(d-this.#x0*f)*irw,(e-this.#y0*f)*irh,f,(g-this.#x0*i)*irw,(h-this.#y0*i)*irh,i)
+						(ct = this.#drw2 ??= this.#drw.subPersp()).reset((a-this.#x0*c)*irw,(b-this.#y0*c)*irh,c,(d-this.#x0*f)*irw,(e-this.#y0*f)*irh,f,(g-this.#x0*i)*irw,(h-this.#y0*i)*irh,i)
 					else
 						(ct = this.#drw).reset(a*irw,b*irh,d*irw,e*irh,(g-this.#x0)*irw,(h-this.#y0)*irh)
 					ct.scale(1/sw, 1/sh)

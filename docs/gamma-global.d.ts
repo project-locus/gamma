@@ -1135,6 +1135,20 @@ declare global{
 		 * ```
 		 */
 		auto(width: number, height: number, msaa?: number, ...formats: (Formats | null)[]): (Texture | Texture.Surface | null)[]
+	/**
+	 * Tell the GPU that the contents of one or more targets are no longer needed, so it can skip loading or storing them. Pending draw operations are flushed first
+	 *
+	 * After this call, the contents of the invalidated targets are undefined until they are fully overwritten (e.g with `.clear()`). Use it on targets whose contents will not be read again, such as a depth buffer at the end of a frame or a target that is about to be cleared. This is mostly a hint, but can save significant memory bandwidth on tile-based GPUs (most mobile devices)
+	 *
+	 * This method is not valid on the main context
+	 * @param id The slot ID, or an array of slot IDs, to invalidate. Slot ID `-1` is the depth/stencil slot (see `.setTarget()`). Default: `0`
+	 * @example
+	 * ```js
+	 * // Done drawing to drw: its color target is kept, but the depth buffer can be discarded
+	 * drw.invalidate(-1)
+	 * ```
+	 */
+	invalidate(id?: number | number[]): void
 		/**
 		 * Free this drawable's resources. Its targets are not deleted. It is invalid to use the drawable (or any of its sub-contexts) beyond this point
 		 */
