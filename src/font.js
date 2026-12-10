@@ -93,8 +93,8 @@ $.Shader.sdf = (src, o={}) => {
 		}
 		static public = class txtstream{
 			constructor(q){ this.#q = q }
-			sub(){const s=new txtstream(this.#q);s.#f=this.#f;s.#sh=this.#sh;s.#geo=this.#geo;s.#sc=this.#sc;s.#st=this.#st;s.#sk=this.#sk;s.#lsb=this.#lsb;s.#arc=this.#arc;s.#v=this.#v;s.#m=this.#m;return s}
-			reset(f=null){this.#f=typeof f=='object'?f:null;this.#sh=msdfShader;this.#geo=dfgeo;this.#sc=1;this.#st=1;this.#sk=0;this.#lsb=0;this.#arc=0;this.#v=DEFAULT_PASSES;this.#m=true;this.#q.#l==this&&(this.#q.#l=null)}
+			sub(){const s=new txtstream(this.#q);s.#f=this.#f;s.#sh=this.#sh;s.#geo=this.#geo;s.#sc=this.#sc;s.#st=this.#st;s.#sk=this.#sk;s.#lsb=this.#lsb;s.#arc=this.#arc;s.#v=this.#v;s.#m=this.#m;s.#yo=this.#yo;return s}
+			reset(f=null){this.#f=typeof f=='object'?f:null;this.#sh=msdfShader;this.#geo=dfgeo;this.#sc=1;this.#st=1;this.#sk=0;this.#lsb=0;this.#arc=0;this.#yo=0;this.#v=DEFAULT_PASSES;this.#m=true;this.#q.#l==this&&(this.#q.#l=null)}
 			#q; #f = null; #m = true
 			get font(){return this.#f}
 			set font(a){if(typeof a=='object')this.#f=a;this.#q.#l==this&&(this.#q.#l=null)}

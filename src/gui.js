@@ -302,10 +302,8 @@ Gamma.gui = $ => {
 						tex = this.#values[0] = Texture(rw, rh, 1, o, this.format, this.mipmaps)
 						this.#drw.setTarget(0, tex)
 						this.mipmaps = tex.mipmaps; this.format = tex.format
-					}else{
-						this.#drw.invalidate(0)
-						this.#drw.clear(0, 0, 0, 0)
 					}
+					this.#drw.clear(0, 0, 0, 0)
 					if(tex.options != o) tex.options = o
 					this.ictx.reset()
 					const irw = 1/this.#rw, irh = 1/this.#rh

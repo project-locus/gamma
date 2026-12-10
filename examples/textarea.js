@@ -91,8 +91,7 @@ render = () => {
 
 	//if(input.isSelecting || c.x > -.5 && c.x < input.width + .5 && c.y > -.5 && c.y < 1)
 	ictx.reset()
-	input.layout(ctx, ictx)
-	input.draw(ctx.sub())
+	input.draw(ctx.sub(), ictx)
 
 	if(ictx.cursor){
 		const c = ctx.unproject(ictx.cursor)
