@@ -2349,6 +2349,7 @@ vec4 fGetPixel(int u,ivec3 p,int l){${T||switcher(i=>`return texelFetch(GL_f[${i
 		}
 		return stride>>2
 	}
+	i&&draw()
 	let shVao = null, shVao3 = null
 	if(matWidth<4){
 		gl.bindVertexArray(shVao = gl.createVertexArray())
@@ -2378,7 +2379,8 @@ vec4 fGetPixel(int u,ivec3 p,int l){${T||switcher(i=>`return texelFetch(GL_f[${i
 	s.vertex = vertex
 	s.three = vertex.three
 	s.outputs = outputs.length
-	return sh = s
+	sh = lastd = null
+	return s
 }
 let fdc = 0, fs = 0, fd = 0
 $.Shader.UINT = $.Shader(`void main(){color=param0;}`, { params: $.UVEC4, outputs: $.UINT })
