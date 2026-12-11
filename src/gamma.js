@@ -883,6 +883,10 @@ const gzp = (L, t, p) => {
 $.Transform2D = t2D, $.Transform2D.to3D = t2t3D
 $.Transform3D = t3D, $.Transform3D.to2D = t3t2D
 
+// On iOS (always Metal), the first render pass into a fresh TEXTURE_2D_ARRAY is ~3x slower than it should be, unless the level was first filled from a PBO
+// iPadOS and "request desktop website" report a Mac user agent, but no Mac has a touch screen
+const slowFreshTargets = navigator.maxTouchPoints>1 && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
+
 $.Gamma = (can = document.createElement('canvas'), $ = {}, flags = 15) => {
 $.flags = flags
 /** @type WebGL2RenderingContext */
@@ -902,6 +906,8 @@ gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, unpackBuffer)
 
 // Texture-function-related global state
 let premultAlpha = true, lastPbo = null, lastPboSize = -1, pboUsed = false
+// See slowFreshTargets
+let zeroPbo = null, zeroPboSize = 0, zeroPboLastUsed = 0, zeroPboLastUsedSz = 0
 // Drawing-related global state
 let pmask = 302024719, sh = null, sv = null, shfCount = 0, shfMask = 0, shCount = 0
 let lastd = null, curt = null, curfb = null, boundUsed = 0, shuniBind = 0, shpType = 5, shpStart = 0, shpLen = 4, shp = null, shpElT = 0
@@ -1022,7 +1028,34 @@ $.vec4.multiply = (a,b) => typeof b=='number'?{x:a.x*b,y:a.y*b,z:a.z*b,w:a.w*b}:
 $.vec4.magnitude = a => sqrt(a.x*a.x+a.y*a.y+a.z*a.z+a.w*a.w)
 $.vec4.normalize = a => { const d = 1/sqrt(a.x*a.x+a.y*a.y+a.z*a.z+a.w*a.w); return {x:a.x*d, y: a.y*d, z: a.z*d, w: a.w*d} }
 
-const maxAniso = gl.getExtension('EXT_texture_filter_anisotropic')?gl.getParameter(34047):0
+// Fill a whole mip level (all layers) with zeros. Only call if t.o has that level's bit set (see $.Texture), otherwise contents are lost
+const zeroInit = (t, mip) => {
+	t.o &= ~(4096<<mip)
+	const {f: {1: fmt, 2: type}} = t, w = max(1, t.w>>mip), h = max(1, t.h>>mip)
+	const sz = w*h*(
+		type==gl.UNSIGNED_INT_10F_11F_11F_REV||type==gl.UNSIGNED_INT_2_10_10_10_REV||type==gl.UNSIGNED_INT_5_9_9_9_REV ? 4
+		: type==33635||type==32819||type==32820 ? 2
+		: (fmt==gl.RED||fmt==36244 ? 1 : fmt==gl.RG||fmt==33320 ? 2 : fmt==gl.RGB||fmt==36248 ? 3 : 4)
+			* (type==gl.UNSIGNED_BYTE ? 1 : type==gl.HALF_FLOAT||type==gl.UNSIGNED_SHORT ? 2 : 4))
+	gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, zeroPbo ??= gl.createBuffer())
+
+	if(sz > zeroPboSize) gl.bufferData(gl.PIXEL_UNPACK_BUFFER, zeroPboSize = sz, gl.STATIC_DRAW)
+	if(sz*2 > zeroPboSize) zeroPboLastUsed = performance.now()
+	if(sz > zeroPboLastUsedSz) zeroPboLastUsedSz = sz
+	if(premultAlpha){
+		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
+		gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0)
+		premultAlpha = false
+	}
+	gl.activeTexture(gl.TEXTURE0)
+	gl.bindTexture(gl.TEXTURE_2D_ARRAY, t._tex)
+	// One layer at a time so that the PBO only needs to fit one
+	for(let l = 0; l < t.d; l++) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, l, w, h, 1, fmt, type, 0)
+	gl.bindTexture(gl.TEXTURE_2D_ARRAY, bound[0] && bound[0]._tex)
+	gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, unpackBuffer)
+}
+
+const maxAniso = gl.getExtension('EXT_texture_filter_anisotropic')?gl.getParameter(34047 /*ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT*/):0
 class Tex{
 	get isInteger(){ return this.t.f[3]<0 }
 	get format(){ return this.t.f }
@@ -1123,6 +1156,7 @@ class Tex{
 			if(m&64){ if(~pmask&15) gl.colorMask(1, 1, 1, 1), pmask |= 15, lastd = null }
 			else if((m&1)&&(~pmask&256)) gl.depthMask(1), pmask |= 256, lastd = null
 			gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, fmt2&65535, gl.RENDERBUFFER, tex._tex)
+			if(slowFreshTargets && t.o>>dstMip+12&1) zeroInit(t, dstMip)
 			fmt==298272 ? gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, t._tex[dstMip+(l++)*t.m]) : gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, fmt&65535, t._tex, dstMip, l)
 			gl.blitFramebuffer(srcX, srcY, srcX+srcW, srcY+srcH, x, y, x+srcW, y+srcH, m<<8, gl.NEAREST)
 			gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, fmt&65535, gl.RENDERBUFFER, null), gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, fmt2&65535, gl.RENDERBUFFER, null)
@@ -1137,6 +1171,7 @@ class Tex{
 			}
 			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
 			gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, dstMip, x, y, l, i.width, i.height, 1, t.f[1], t.f[2], i)
+			if(slowFreshTargets) t.o &= ~(4096<<dstMip)
 			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, unpackBuffer)
 			if(t.i<0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
 			return this
@@ -1145,6 +1180,7 @@ class Tex{
 		if((t2.f[3]||4230368)!=fmt||t2.src||t._tex==t2._tex)
 			return this
 		Tex.fakeBind(t)
+		if(slowFreshTargets && srcD) t.o &= ~(4096<<dstMip)
 		while(srcD--){
 			gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t2._tex, srcMip, srcL++)
 			gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, dstMip, x, y, l++, srcX, srcY, srcW, srcH)
@@ -1165,6 +1201,7 @@ class Tex{
 		}
 		gl.bufferData(gl.PIXEL_UNPACK_BUFFER, data, gl.STREAM_COPY)
 		gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, x, y, l, w, h, d, t.f[1], t.f[2], 0)
+		if(slowFreshTargets) t.o &= ~(4096<<mip)
 		fd += data.byteLength*.25
 		if(t.i<0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
 		return this
@@ -1216,7 +1253,7 @@ class Tex{
 			gl.bindTexture(gl.TEXTURE_2D_ARRAY, t._tex)
 		}
 	}
-	get options(){ return this.t.o }
+	get options(){ return this.t.o&4095 }
 	static setOptions(t){
 		Tex.fakeBind(t)
 		const {o} = t
@@ -1232,7 +1269,7 @@ class Tex{
 	}
 	set options(o){
 		const {t} = this
-		t.o = o
+		t.o = t.o&-4096 | o&4095
 		if(t.src!==null) return
 		Tex.setOptions(t)
 		if(t.i < 0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
@@ -1251,6 +1288,7 @@ class Tex{
 		if(t.src!==null||t.f[3]) return
 		Tex.fakeBind(t)
 		gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
+		if(slowFreshTargets) t.o &= 8191
 		if(t.i < 0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
 	}
 }
@@ -1264,7 +1302,9 @@ let arr = new Float32Array(1024), iarr = new Int32Array(arr.buffer), i = 0
 $.Texture = (w = 0, h = 0, d = 1, o = 0, f = $.Formats.RGBA, mips = 0) => {
 	mips = min((mips>>>0)||1, floor(log2(max(w, h)))+1)
 	w = w>>>0||1; h = h>>>0||1; d = (d>>>0)||1
-	const t = { _tex: gl.createTexture(), i: -1, o, f, src: null, w, h, d, m: mips }
+	// o: lower 12 bits are the options, upper 20 are a bitmask of mip levels never written to, which need zeroInit() before being rendered to. Always 0 on unaffected hardware and for depth/stencil formats
+	// Any write clears the bit, even a partial one, since zeroInit() would erase it
+	const t = { _tex: gl.createTexture(), i: -1, o: o&4095 | (slowFreshTargets&&f[3]<=0 ? (1<<mips)-1<<12 : 0), f, src: null, w, h, d, m: mips }
 	Tex.setOptions(t)
 	gl.texStorage3D(gl.TEXTURE_2D_ARRAY, mips, t.f[0], w, h, d)
 	gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
@@ -1336,7 +1376,7 @@ $.Texture.Surface = (w=0, h=0, msaa=0, f=$.Formats.RGBA)=>{
 	return {_tex: rb, width: w, height: h, msaa: msaa>1?gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES):1, _msaa: msaa, format: f, f, delete: deleteRb, readData: readDataRb}
 }
 $.Texture.from = (src, o = 0, fmt = $.Formats.RGBA, mips = 0) => new Tex({
-	_tex: null, i: -1, o, f:fmt, src: src ? Array.isArray(src) ? src : [src] : [],
+	_tex: null, i: -1, o: o&4095, f:fmt, src: src ? Array.isArray(src) ? src : [src] : [],
 	w: 0, h: 0, d: src ? Array.isArray(src) ? src.length : 1 : 0, m: mips||1
 })
 
@@ -1651,7 +1691,10 @@ const x = Object.getOwnPropertyDescriptors({
 		if(!id) t.s = tex
 		id = id ? 36063 + id : tex.f[3]&65535
 		if(msaa) gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, id, gl.RENDERBUFFER, tex._tex)
-		else gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, id, tex._tex, mip, l)
+		else{
+			if(slowFreshTargets && tex.o>>mip+12&1) zeroInit(tex, mip)
+			gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, id, tex._tex, mip, l)
+		}
 	},
 	auto(w, h, msaa=0, ...f){
 		const t = this.t, ret = []
@@ -2327,6 +2370,18 @@ $.flush = () => {
 	if(now-lastClr>1000){
 		lastClr = now
 		arr = new Float32Array(arr.length>>>1), iarr = new Int32Array(arr.buffer)
+	}
+	// Bigger PBOs are kept for less time: 1MB -> 30s, 16MB -> 2.5s, 64MB -> 1s
+	if(slowFreshTargets && zeroPbo && now-zeroPboLastUsed > min(3e4, 500+0x800000000/zeroPboSize)){
+		if(zeroPboLastUsedSz){
+			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, zeroPbo)
+			gl.bufferData(gl.PIXEL_UNPACK_BUFFER, zeroPboSize = zeroPboLastUsedSz, gl.STATIC_DRAW)
+			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, unpackBuffer)
+			zeroPboLastUsed = now; zeroPboLastUsedSz = 0
+		}else{
+			gl.deleteBuffer(zeroPbo)
+			zeroPbo = null; zeroPboSize = 0
+		}
 	}
 	for(const f of onfl) try{f()}catch(e){Promise.reject(e)}
 }
