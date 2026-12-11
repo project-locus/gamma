@@ -5,7 +5,7 @@ Gamma.font = $ => {
 	const msdfShader = $.Shader.MSDF = $.Shader("void main(){vec3 c=param0(pos).rgb;color=param2*clamp(param1.y*(max(min(c.r,c.g),min(max(c.r,c.g),c.b))-.5+param1.x)+.5,0.,1.);}", {params: [$.COLOR, $.VEC2, $.VEC4], defaults: [null, {x:0,y:1}, vec4one]})
 	msdfShader.sdf = true
 $.Shader.sdf = (src, o={}) => {
-	let pr = 'float field(vec2 uv){vec3 c=param0(uv).rgb;return max(min(c.r, c.g), min(max(c.r, c.g), c.b));}\nfloat field_soft(vec2 uv){return param0(uv).a;}\n#define scale param1\n'
+	let pr = 'float field(vec2 uv){vec3 c=param0(uv).rgb;return max(min(c.r,c.g),min(max(c.r,c.g),c.b));}\nfloat field_soft(vec2 uv){return param0(uv).a;}\n#define scale param1\n'
 	if(!Array.isArray(o.params)) o.params = typeof o.params == 'number' ? [o.params] : []
 	if(!Array.isArray(o.defaults)) o.defaults = o.defaults === undefined ? [] : [o.defaults]
 	for(let i = 0; i < o.params.length; i++)
@@ -82,6 +82,18 @@ $.Shader.sdf = (src, o={}) => {
 		cmap.then?.(() => t.sepL==cmap&&(t.sepL=null,t.sepW=0))
 		return t.sepW = w
 	}
+	const lineW =(widths, lines, offs) => typeof widths=='number'?widths:typeof widths=='function'?widths(lines.length, offs):widths[min(lines.length,widths.length-1)]
+	// Returns a copy of the sorted, 4-strided pass list v with the entry for `ord` set to (a,b,c), or removed if a is undefined
+	const spl = (v, ord, a, b, c) => {
+		const v2 = []
+		let i = 0
+		for(; i < v.length; i += 4) if(v[i] < ord){
+			v2.push(v[i],v[i+1],v[i+2],v[i+3])
+		}else{ if(v[i]==ord) i+=4; break }
+		if(a !== undefined) v2.push(ord, a, b, c)
+		while(i < v.length) v2.push(v[i], v[i+1], v[i+2], v[i+3]), i += 4
+		return v2
+	}
 	class itxtstream extends Array{
 		#_f=null;#_sh=msdfShader;#_geo=dfgeo;#_sc=1;#_yo=0;#_st=1;#_sk=0;#_lsb=0;#_arc=0
 		#_v=DEFAULT_PASSES;#len=0;#w=NaN;#l=null;#_m=true;#wt=0;#th=null
@@ -107,23 +119,36 @@ $.Shader.sdf = (src, o={}) => {
 			#sc = 1
 			get scale(){return this.#sc}
 			set scale(a){this.#sc=+a;this.#q.#l==this&&(this.#q.#l=null)}
-			scaleBy(a = 1, adv = true, yo = true){
-				if(a==1) return
+			// Applies `a` to every `op` value in the stream. Flags:
+			// 1: multiply (else add), 2: divide ADV values by a, 4: divide YO values by a, 8: multiply SK values by a
+			// Returns true if `op` was not set before the first content, i.e. the caller must unshift (op, a)
+			#by(op, a, fl){
 				const q = this.#q, len = q.length
 				let idx = 0, o = 0
 				while(idx < len){
 					const s = q[idx++]
 					if(typeof s == 'number'){
-						if(s == SC){
+						if(s == op){
 							if(!o) o = 1
-							q[idx] *= a
-						}else if((s == ADV && !adv) || (s == YO && !yo)) q[idx] /= a
+							q[idx] = fl&1 ? q[idx]*a : q[idx]+a
+						}else if(s == ADV){
+							if(!o) o = 2
+							if(fl&2) q[idx] /= a
+						}else if(s == YO){ if(fl&4) q[idx] /= a }
+						else if(s == SK && fl&8) q[idx] *= a
 						idx++
-					}else if(typeof s == 'string' || typeof s == 'function') if(!o) o = 2
+					}else if(!o && (typeof s == 'string' || typeof s == 'function')) o = 2
 				}
-				if(o != 1) q.unshift(SC, a)
-				q.#_sc *= a; if(yo) q.#_yo *= a
-				q.#w=NaN; q.#l = null
+				q.#l = null
+				return o != 1
+			}
+			scaleBy(a = 1, adv = true, yo = true){
+				if(a==1) return
+				const q = this.#q
+				if(this.#by(SC, a, 1 | !adv<<1 | !yo<<2)) q.unshift(SC, a)
+				// YO values only change when they *don't* scale (scaling is applied by the SC they follow)
+				q.#_sc *= a; if(!yo) q.#_yo /= a
+				q.#w=NaN
 			}
 			#yo = 0
 			get yOffset(){return this.#yo}
@@ -152,28 +177,18 @@ $.Shader.sdf = (src, o={}) => {
 					}
 				}
 				if(o != 1) q.unshift(YO, a)
-				q.#_yo += a; q.#l = null
+				// The last YO written may have been offset by a*rsc, or inserted: force the next write to set it
+				q.#_yo = NaN; q.#l = null
 			}
 			#st = 1
 			get stretch(){return this.#st}
 			set stretch(a){this.#st=+a;this.#q.#l==this&&(this.#q.#l=null)}
 			stretchBy(a = 1, adv = true, sk = false){
 				if(a==1) return
-				const q = this.#q, len = q.length
-				let idx = 0, o = 0
-				while(idx < len){
-					const s = q[idx++]
-					if(typeof s == 'number'){
-						if(s == ST || (s == SK && sk)){
-							if(!o) o = 1
-							q[idx] *= a
-						}else if(s == ADV && adv) q[idx] *= a
-						idx++
-					}else if(typeof s == 'string' || typeof s == 'function') if(!o) o = 2
-				}
-				if(o != 1) sk ? q.unshift(SK, a, ST, a) : q.unshift(ST, a)
+				const q = this.#q
+				if(this.#by(ST, a, 1 | !adv<<1 | !!sk<<3)) q.unshift(ST, a)
 				q.#_st *= a; if(sk) q.#_sk *= a
-				q.#w=NaN; q.#l = null
+				q.#w=NaN
 			}
 			get letterWidth(){return this.#sc*this.stretch}
 			set letterWidth(a){this.stretch=a/this.#sc}
@@ -182,163 +197,75 @@ $.Shader.sdf = (src, o={}) => {
 			set skew(a){this.#sk=+a;this.#q.#l==this&&(this.#q.#l=null)}
 			skewBy(a = 0){
 				if(!a) return
-				const q = this.#q, len = q.length
-				let idx = 0, o = 0
-				while(idx < len){
-					const s = q[idx++]
-					if(typeof s == 'number'){
-						if(s == SK){
-							if(!o) o = 1
-							q[idx] += a
-						}
-						idx++
-					}else if(typeof s == 'string' || typeof s == 'function') if(!o) o = 2
-				}
-				if(o != 1) q.unshift(SK, a)
-				q.#_sk += a; q.#l = null
+				const q = this.#q
+				if(this.#by(SK, a, 0)) q.unshift(SK, a)
+				q.#_sk += a
 			}
 			#lsb = 0
 			get letterSpacing(){return this.#lsb}
 			set letterSpacing(a){this.#lsb=+a;this.#q.#l==this&&(this.#q.#l=null)}
 			spaceBy(a = 0){
 				if(!a) return
-				const q = this.#q, len = q.length
-				let idx = 0, o = 0
-				while(idx < len){
-					const s = q[idx++]
-					if(typeof s == 'number'){
-						if(s == LSB){
-							if(!o) o = 1
-							q[idx] += a
-						}
-						idx++
-					}else if(typeof s == 'string' || typeof s == 'function') if(!o) o = 2
-				}
-				if(o != 1) q.unshift(LSB, a)
+				const q = this.#q
+				if(this.#by(LSB, a, 0)) q.unshift(LSB, a)
 				q.#_lsb += a
-				q.#w=NaN; q.#l = null
+				q.#w=NaN
 			}
 			#arc = 0
 			get curve(){return this.#arc}
 			set curve(a){this.#arc=+a;this.#q.#l==this&&(this.#q.#l=null)}
 			curveBy(a = 0){
 				if(!a) return
-				const q = this.#q, len = q.length
-				let idx = 0, o = 0
-				while(idx < len){
-					const s = q[idx++]
-					if(typeof s == 'number'){
-						if(s == ARC){
-							if(!o) o = 1
-							q[idx] += a
-						}else if(s == ADV && !o) o = 2
-						idx++
-					}else if(typeof s == 'string' || typeof s == 'function') if(!o) o = 2
-				}
-				if(o != 1) q.unshift(ARC, a)
+				const q = this.#q
+				if(this.#by(ARC, a, 0)) q.unshift(ARC, a)
 				q.#_arc += a
-				q.#w=NaN; q.#l = null
+				q.#w=NaN
 			}
 			#v = DEFAULT_PASSES
 			setTextPass(ord, a, x=0, y=0, off=0, spr=-0.5){
 				const o = {n: {0: null}, off, spr: .5/spr, 0: null, 1: V}
 				if(a) for(let i=0;i<a.length;i++) o[i+2] = o.n[i+1] = a[i]
-				const v = this.#v, v2 = this.#v = []
-				let i = 0
-				for(; i < v.length; i += 4) if(v[i] < ord){
-					v2.push(v[i],v[i+1],v[i+2],v[i+3])
-				}else{ if(v[i]==ord) i+=4; break }
-				v2.push(ord, +x, +y, o)
-				while(i < v.length) v2.push(v[i], v[i+1], v[i+2], v[i+3]), i += 4
+				this.#v = spl(this.#v, ord, +x, +y, o)
 				this.#q.#l = null
 			}
 			setLinePass(ord, a, y0=0, h=1){
 				const o = {0: vec4one, 1: vec2l}
 				for(let i=0;i<a.length;i++) o[i+2] = a[i]
-				const v = this.#v, v2 = this.#v = []
-				let i = 0
-				for(; i < v.length; i += 4) if(v[i] < ord){
-					v2.push(v[i],v[i+1],v[i+2],v[i+3])
-				}else{ if(v[i]==ord) i+=4; break }
-				v2.push(ord, o, +y0, +h)
-				while(i < v.length) v2.push(v[i], v[i+1], v[i+2], v[i+3]), i += 4
+				this.#v = spl(this.#v, ord, o, +y0, +h)
 				this.#q.#l = null
 			}
 			unsetPass(ord){
-				const v = this.#v, v2 = this.#v = []
-				let i = 0
-				for(; i < v.length; i += 4) if(v[i] < ord){
-					v2.push(v[i],v[i+1],v[i+2],v[i+3])
-				}else{ if(v[i]==ord) i+=4; break }
-				while(i < v.length) v2.push(v[i], v[i+1], v[i+2], v[i+3]), i += 4
+				this.#v = spl(this.#v, ord)
 				this.#q.#l = null
 			}
-
-			insertTextPass(ord, a, x=0, y=0, off=0, spr=-.5){
-				const o = {n: {0: null}, off, spr: .5/spr, 0:null,1: V}
-				if(a) for(let i=0;i<a.length;i++) o[i+2] = o.n[i+1] = a[i]
+			// Set (or remove, if a is undefined) pass `ord` in every pass list of the current contents
+			#pass(ord, a, b, c){
 				const q = this.#q, len = q.length
 				let idx = 0, p = 0
 				while(idx < len){
-					let s = q[idx++]
+					const s = q[idx++]
 					if(typeof s == 'number' && s>0) idx++
 					else if(typeof s == 'string' || typeof s == 'function'){ if(!p) p = 2 }
 					else if(Array.isArray(s)){
 						if(!p) p = 1
-						const s2 = q[idx-1] = []
-						let i = 0
-						for(; i < s.length; i += 4) if(s[i] < ord){
-							s2.push(s[i],s[i+1],s[i+2],s[i+3])
-						}else{ if(s[i]==ord) i+=4; break }
-						s2.push(ord, +x, +y, o)
-						while(i < s.length) s2.push(s[i], s[i+1], s[i+2], s[i+3]), i += 4
+						q[idx-1] = spl(s, ord, a, b, c)
 					}
 				}
-				if(p != 1) q.unshift(ord>0?[0,0,0,O,ord,x,y,o]:ord<0?[ord,x,y,o,0,0,0,O]:[ord,x,y,o])
-				q.#l = null
+				if(p != 1 && (a !== undefined || !ord)) q.unshift(spl(DEFAULT_PASSES, ord, a, b, c))
+				// Only current content changes: new text must still get its own passes
+				q.#_v = null; q.#l = null
+			}
+			insertTextPass(ord, a, x=0, y=0, off=0, spr=-.5){
+				const o = {n: {0: null}, off, spr: .5/spr, 0:null,1: V}
+				if(a) for(let i=0;i<a.length;i++) o[i+2] = o.n[i+1] = a[i]
+				this.#pass(ord, +x, +y, o)
 			}
 			insertLinePass(ord, a, y0=0, h=1){
 				const o = {0: vec4one, 1: vec2l}
 				for(let i=0;i<a.length;i++) o[i+2] = a[i]
-				const q = this.#q, len = q.length
-				let idx = 0, p = 0
-				while(idx < len){
-					let s = q[idx++]
-					if(typeof s == 'number' && s>0) idx++
-					else if(typeof s == 'string' || typeof s == 'function'){ if(!p) p = 2 }
-					else if(Array.isArray(s)){
-						if(!p) p = 1
-						const s2 = q[idx-1] = []
-						let i = 0
-						for(; i < s.length; i += 4) if(s[i] < ord){
-							s2.push(s[i],s[i+1],s[i+2],s[i+3])
-						}else{ if(s[i]==ord) i+=4; break }
-						s2.push(ord, o, y0, h)
-						while(i < s.length) s2.push(s[i], s[i+1], s[i+2], s[i+3]), i += 4
-					}
-				}
-				if(p != 1) q.unshift(ord>0?[0,0,0,O,ord,o,y0,h]:ord<0?[ord,o,y0,h,0,0,0,O]:[ord,o,y0,h])
-				q.#l = null
+				this.#pass(ord, o, +y0, +h)
 			}
-			removePass(ord){
-				const q = this.#q, len = q.length
-				let idx = 0
-				w: while(idx < len){
-					let s = q[idx++]
-					if(typeof s == 'number' && s>0) idx++
-					else if(Array.isArray(s)){
-						let i = 0
-						for(; i < s.length; i += 4) if(s[i] > ord) continue w
-						else if(s[i]==ord){
-							i += 4
-							while(i < s.length)
-								s[i-4]=s[i],s[i-3]=s[i+1],s[i-2]=s[i+2],s[i-1]=s[i+3], i += 4
-							s.length -= 4
-							break
-						}
-					}
-				}
-			}
+			removePass(ord){ this.#pass(ord) }
 			#then(cb){
 				const f = this.#q.#th
 				if(!f) this.#q.#th = [cb, this]
@@ -370,11 +297,18 @@ $.Shader.sdf = (src, o={}) => {
 				if(this.#m!=q.#_m)q.push(this.#m),q.#_m=this.#m
 				q.#l=this
 			}
+			#sync(q){
+				q.#_f=this.#f;q.#_sh=this.#sh;q.#_geo=this.#geo;q.#_sc=this.#sc;q.#_yo=this.#yo;q.#_st=this.#st
+				q.#_sk=this.#sk;q.#_lsb=this.#lsb;q.#_arc=this.#arc;q.#_v=this.#v;q.#_m=this.#m;q.#l=this
+			}
 			copy(){
 				const q = this.#q, q2 = q.slice()
-				const s = q2.#l = this.sub(); s.#q = q2
+				const s = this.sub(); s.#q = q2
+				// s only matches the last-written state if this did
+				q2.#l = q.#l == this ? s : null
 				q2.#_f = q.#_f
 				q2.#_sh = q.#_sh
+				q2.#_geo = q.#_geo
 				q2.#_sc = q.#_sc
 				q2.#_yo = q.#_yo
 				q2.#_st = q.#_st
@@ -410,8 +344,8 @@ $.Shader.sdf = (src, o={}) => {
 								case ARC: st.#arc = v; break
 							}
 						}else if(typeof s == 'string' || typeof s == 'function') break
-						else if(!Array.isArray(s)) st.#f = s
 						else if(typeof s == 'boolean') st.#m = s
+						else if(!Array.isArray(s)) st.#f = s
 						else st.#v = s
 					}
 					st.#setv(q2)
@@ -434,7 +368,7 @@ $.Shader.sdf = (src, o={}) => {
 							case ARC: st.#arc = v; break
 						}
 					}else if(typeof s == 'string'){
-						if(!q2.#_m) continue
+						if(!st.#m) continue
 						i -= s.length
 						if(i<0){
 							str = s.slice(i,(j+=i)+s.length)
@@ -463,13 +397,14 @@ $.Shader.sdf = (src, o={}) => {
 							case ARC: st.#arc = v; break
 						}
 					}else if(typeof s == 'string'){
-						if(!q2.#_m) continue
+						if(!st.#m) continue
 						j -= s.length; q2.#len += s.length
 						if(j < 0) q2[q2.length-1] = s.slice(0, j), q2.#len += j
 					}else if(Array.isArray(s)) st.#v = s
 					else if(typeof s == 'object') st.#f = s
 					else if(typeof s == 'boolean') st.#m = s
 				}
+				st.#sync(q2)
 				return st
 			}
 			trim(i=Infinity){
@@ -477,8 +412,7 @@ $.Shader.sdf = (src, o={}) => {
 				if(i<0) (i+=q.#len)<0&&(i=0)
 				if(i>q.#len) return
 				let idx = 0
-				q.#_f = null; q.#_sh = msdfShader; q.#_sc = 1; q.#_st = 1; q.#_yo = 0
-				q.#_sk = 0; q.#_lsb = 0; q.#_m = true; q.#_arc = 0; q.#_v = DEFAULT_PASSES
+				this.reset()
 				if(!(q.#len = i < 0 ? 0 : i)){
 					w: while(idx < q.length){
 						const s = q[idx++]
@@ -486,52 +420,43 @@ $.Shader.sdf = (src, o={}) => {
 							const v = q[idx++]
 							switch(s){
 								case ADV: idx -= 2; break w
-								case SH: q.#_sh = v; break
-								case GEO: q.#_geo = v; break
-								case SC: q.#_sc = v; break
-								case YO: q.#_yo = v; break
-								case ST: q.#_st = v; break
-								case SK: q.#_sk = v; break
-								case LSB: q.#_lsb = v; break
-								case ARC: q.#_arc = v; break
+								case SH: this.#sh = v; break
+								case GEO: this.#geo = v; break
+								case SC: this.#sc = v; break
+								case YO: this.#yo = v; break
+								case ST: this.#st = v; break
+								case SK: this.#sk = v; break
+								case LSB: this.#lsb = v; break
+								case ARC: this.#arc = v; break
 							}
 						}else if(typeof s == 'string' || typeof s == 'function'){ idx--; break }
-						else if(Array.isArray(s)) q.#_v = s
-						else if(typeof s == 'boolean') q.#_m = s
-						else q.#_f = s
+						else if(Array.isArray(s)) this.#v = s
+						else if(typeof s == 'boolean') this.#m = s
+						else this.#f = s
 					}
 				}else while(i > 0 && idx < q.length){
 					const s = q[idx++]
 					if(typeof s=='number'){
 						const v = q[idx++]
 						switch(s){
-							case SH: q.#_sh = v; break
-							case GEO: q.#_geo = v; break
-							case SC: q.#_sc = v; break
-							case YO: q.#_yo = v; break
-							case ST: q.#_st = v; break
-							case SK: q.#_sk = v; break
-							case LSB: q.#_lsb = v; break
-							case ARC: q.#_arc = v; break
+							case SH: this.#sh = v; break
+							case GEO: this.#geo = v; break
+							case SC: this.#sc = v; break
+							case YO: this.#yo = v; break
+							case ST: this.#st = v; break
+							case SK: this.#sk = v; break
+							case LSB: this.#lsb = v; break
+							case ARC: this.#arc = v; break
 						}
 					}else if(typeof s == 'string'){
-						if(!q.#_m) continue
+						if(!this.#m) continue
 						i -= s.length
 						if(i<0){ q[idx-1] = s.slice(0, i); break }
-					}else if(Array.isArray(s)) q.#_v = s
-					else if(typeof s == 'object') q.#_f = s
-					else if(typeof s == 'boolean') q.#_m = s
+					}else if(Array.isArray(s)) this.#v = s
+					else if(typeof s == 'object') this.#f = s
+					else if(typeof s == 'boolean') this.#m = s
 				}
-				this.#f = q.#_f
-				this.#sh = q.#_sh
-				this.#geo = q.#_geo
-				this.#sc = q.#_sc
-				this.#yo = q.#_yo
-				this.#st = q.#_st
-				this.#sk = q.#_sk
-				this.#lsb = q.#_lsb
-				this.#arc = q.#_arc
-				this.#v = q.#_v
+				this.#sync(q)
 				q.length = idx
 				q.#w=NaN
 			}
@@ -539,8 +464,7 @@ $.Shader.sdf = (src, o={}) => {
 				const q = this.#q, q2 = st.#q
 				q.#len += q2.#len
 				let idx = 0
-				this.#f = null; this.#sh = msdfShader; this.#geo = dfgeo; this.#sc = 1; this.#yo = 0; this.#st = 1
-				this.#sk = 0; this.#lsb = 0; this.#arc = 0; this.#v = DEFAULT_PASSES
+				this.reset()
 				// If concat to ourselves, don't loop infinitely
 				const q2l = q2.length
 				w: while(idx < q2l){
@@ -584,6 +508,7 @@ $.Shader.sdf = (src, o={}) => {
 					else if(typeof s == 'boolean') this.#m = s
 					else if(typeof s == 'object') this.#f = s
 				}
+				this.#sync(q)
 				q.#w=NaN
 			}
 			get length(){return this.#q.#len}
@@ -802,7 +727,7 @@ $.Shader.sdf = (src, o={}) => {
 					else if(typeof s == 'string' && f) str += s
 				}
 				const lines = []
-				let maxW = typeof widths=='number'?widths:typeof widths=='function'?widths(lines.length, offs):widths[min(lines.length,widths.length-1)]
+				let maxW = lineW(widths, lines, offs)
 				let q2 = new itxtstream()
 				let s2 = q2.#l = new txtstream(q2)
 				let idx = 0, l = ''; i = 0
@@ -810,7 +735,7 @@ $.Shader.sdf = (src, o={}) => {
 				let nt = null, nj = -1
 				while(i < str.length || nj >= 0){
 					let j = 0, t = defaultToken
-					let _i0 = q2.length, _w = w, _sh = s2.#sh, _geo = s2.#geo, _sc = s2.#sc, _yo = s2.#yo, _st = s2.#st, _sk = s2.#sk, _lsb = s2.#lsb, _f = s2.#f, _arc = s2.#arc, _v = s2.#v, _m = q2.#_m, _len = q2.#len
+					let _i0 = q2.length, _w = w, _sh = s2.#sh, _geo = s2.#geo, _sc = s2.#sc, _yo = s2.#yo, _st = s2.#st, _sk = s2.#sk, _lsb = s2.#lsb, _f = s2.#f, _arc = s2.#arc, _v = s2.#v, _m = s2.#m, _len = q2.#len
 					if(nj >= 0) t = nt, j = nj, nj = -1
 					else a: for(;;){
 						if(toks) for(t of toks){
@@ -829,13 +754,12 @@ $.Shader.sdf = (src, o={}) => {
 					toks = t.next ?? toks
 					const ty = t.type
 					if(ty&16){
-						lines.push(s2)
+						s2.#sync(q2); lines.push(s2)
 						q2.#w = tainted ? NaN : w
 						tainted = false
 						s2 = s2.sub(); s2.#q = q2 = new itxtstream()
-						maxW = typeof widths=='number'?widths:typeof widths=='function'?widths(lines.length, offs):widths[min(lines.length,widths.length-1)]
-						_i0 = _w = w = _len = 0
-						if(!_m) q2.push(q2.#_m = false)
+						maxW = lineW(widths, lines, offs)
+						_i0 = _w = w = _len = 0; last = -1
 						s2.#setv(q2)
 					}
 					const iOnly = (ty&32)!=0
@@ -843,10 +767,10 @@ $.Shader.sdf = (src, o={}) => {
 						let s = l
 						if(j<l.length) s = l.slice(0,j), l=l.slice(j),j=0
 						else j -= l.length, l = ''
-						iOnly&&q2.#_f&&q2.push(null)
+						iOnly&&s2.#f&&q2.push(null)
 						if(s) q2.push(s)
-						if(q2.#_m) q2.#len += s.length
-						iOnly&&q2.#_f&&q2.push(q2.#_f)
+						if(s2.#m) q2.#len += s.length
+						iOnly&&s2.#f&&q2.push(s2.#f)
 					}
 					while(j > 0){
 						const s = q[idx++]
@@ -854,29 +778,29 @@ $.Shader.sdf = (src, o={}) => {
 							const v = q[idx++]
 							q2.push(s, v)
 							switch(s){
-								case SH: s2.#sh = q2.#_sh = v; break
-								case GEO: s2.#geo = q2.#_geo = v; break
-								case SC: s2.#sc = q2.#_sc = v; break
-								case YO: s2.#yo = q2.#_yo = v; break
-								case ST: s2.#st = q2.#_st = v; break
-								case SK: s2.#sk = q2.#_sk = v; break
-								case LSB: s2.#lsb = q2.#_lsb = v; break
-								case ARC: s2.#arc = q2.#_arc = v; break
+								case SH: s2.#sh = v; break
+								case GEO: s2.#geo = v; break
+								case SC: s2.#sc = v; break
+								case YO: s2.#yo = v; break
+								case ST: s2.#st = v; break
+								case SK: s2.#sk = v; break
+								case LSB: s2.#lsb = v; break
+								case ARC: s2.#arc = v; break
 							}
 						}else if(typeof s == 'string'){
-							if(!q2.#_f){ q2.push(s); q2.#_m&&(q2.#len += s.length); continue }
+							if(!s2.#f){ q2.push(s); s2.#m&&(q2.#len += s.length); continue }
 							j -= s.length
 							let v = s
 							if(j<0) v = s.slice(0,j), l = s.slice(j)
 							else l = ''
 							iOnly&&q2.push(null)
-							q2.push(v); q2.#_m&&(q2.#len += v.length)
-							iOnly&&q2.push(q2.#_f)
-						}else if(typeof s == 'boolean') q2.push(q2.#_m = s)
+							q2.push(v); s2.#m&&(q2.#len += v.length)
+							iOnly&&q2.push(s2.#f)
+						}else if(typeof s == 'boolean') q2.push(s2.#m = s)
 						else{
 							q2.push(s)
-							if(Array.isArray(s)) q2.#_v = s2.#v = s
-							else if(typeof s != 'function') q2.#_f = s2.#f = s
+							if(Array.isArray(s)) s2.#v = s
+							else if(typeof s != 'function') s2.#f = s
 						}
 					}
 					while(1){
@@ -893,11 +817,12 @@ $.Shader.sdf = (src, o={}) => {
 								const s1 = q2[i0++]
 								switch(s){
 									case ADV:
+										if(canBreak && w <= (maxW - (sepw - (cmap?.get(t.sep.codePointAt() + last*16777216)??0))*chw)){
+											_i0 = i0-2, _i1 = 0; ptext = true
+											_w = w, _sh = sh, _geo = geo, _sc = sc, _yo = yo, _st = st, _sk = sk, _lsb = lsb, _f = f, _arc = arc, _v = v, _m = m, _len = len
+										}
 										w += s1*chw
 										last = -1
-										if(w > (maxW - (sepw - (cmap?.get(t.sep.codePointAt() + last*16777216)??0))*chw) || !canBreak) break
-										_i0 = i0-2, _i1 = 0; ptext = true
-										_w = w, _sh = sh, _geo = geo, _sc = sc, _yo = yo, _st = st, _sk = sk, _lsb = lsb, _f = f, _arc = arc, _v = v, _m = m, _len = len
 										break
 									case SH: sh = s1; break
 									case GEO: geo = s1; break
@@ -935,7 +860,7 @@ $.Shader.sdf = (src, o={}) => {
 							else if(f = s) cmap = s, sepw = t.sepL == s && t.sepA == arc && t.sepS == lsb ? t.sepW : getSepW(t, s, arc, lsb)
 							else cmap = null, sepw = 0
 						}
-						if(!_w || w <= maxW || !_i0 || ty == 3) break
+						if(!_w || w <= maxW || w <= _w || !_i0 || ty == 3) break
 						// restore and split/break
 						i0 = _i0, i1 = _i1, sh = _sh, geo = _geo, sc = _sc, yo = _yo, st = _st, sk = _sk, lsb = _lsb, f = _f, v = _v, m = _m, arc = _arc, len = _len
 						if(ty == 6 || (ty == 7 && maxW-_w >= w-maxW)){
@@ -948,7 +873,9 @@ $.Shader.sdf = (src, o={}) => {
 								if(s == ST) q2[i0] *= squish
 								i0++
 							}
-							q2.push(ST, st)
+							// Restore the stretch the line ends with (later ST values were squished too)
+							q2.push(ST, s2.#st)
+							tainted = true
 							break
 						}
 						w = _w
@@ -960,13 +887,12 @@ $.Shader.sdf = (src, o={}) => {
 						let f2 = f
 						const appnd = ty != 4 && ty != 5
 						if(i1){
-							s3.#f = f2
+							s3.#f = appnd ? f2 : null
 							s3.#setv(q3)
 							const s = q2[i0-1]
 							q2[i0-1] = s.slice(0, i1)
 							q3.push(s.slice(i1))
-							if(!appnd) q3.push(s3.#f = q3.#_f = null)
-							else f2 = null
+							f2 = null
 						}else{
 							w: while(idx < q2l){
 								const s = q2[idx++]
@@ -997,32 +923,34 @@ $.Shader.sdf = (src, o={}) => {
 								else if(typeof s != 'object' || Array.isArray(s)) q3.push(s)
 							}
 						}else{
-							if(f2) q3.push(s3.#f = q3.#_f = f2)
+							if(f2) q3.push(f2)
 							while(idx < q2l) q3.push(q2[idx++])
 						}
+						_sh = s3.#sh; _geo = s3.#geo; _sc = s3.#sc; _yo = s3.#yo; _st = s3.#st; _sk = s3.#sk
+						_lsb = s3.#lsb; _arc = s3.#arc; _v = s3.#v; _m = s3.#m; _f = cmap = null
+						lastCw = chw = _sc*_st*scale; last = -1
 						q3.#len = q2.#len - len
 						q2.#len = len
-						q2.#w = tainted ? NaN : w
+						q2.#w = tainted || ptext && t.sep ? NaN : w
 						tainted = false
-						s3.#sh = q3.#_sh = s2.#sh; s3.#geo = q3.#_geo = s2.#geo
-						s3.#sc = q3.#_sc = s2.#sc; s3.#yo = q3.#_yo = s2.#yo
-						s3.#st = q3.#_st = s2.#st; s3.#sk = q3.#_sk = s2.#sk
-						s3.#lsb = q3.#_lsb = s2.#lsb; s3.#arc = q3.#_arc = s2.#arc
-						s3.#m = q3.#_m = s2.#m; s3.#v = q3.#_v = s2.#v
+						// q3 ends where q2 did, so it continues with s2's (end) state
+						const s4 = s2.sub(); s4.#q = q3; s4.#sync(q3)
 						q2.length = i0
-						if(!appnd && f2) q3.push(s3.#f = q3.#_f = f2)
-						if(ptext) q2.#_m&&q2.push(q2.#_m=false), q2.push(t.sep)
-						lines.push(s2); s2=s3; q2=q3
-						maxW = typeof widths=='number'?widths:typeof widths=='function'?widths(lines.length, offs):widths[min(lines.length,widths.length-1)]
-						_i0 = _i1 = _w = w = _len = 0 // other props are correct
+						q2.#_sh = sh; q2.#_geo = geo; q2.#_sc = sc; q2.#_yo = yo; q2.#_st = st; q2.#_sk = sk
+						q2.#_lsb = lsb; q2.#_arc = arc; q2.#_f = f; q2.#_v = v; q2.#_m = m; q2.#l = null
+						if(!appnd && s2.#f) q3.push(s2.#f)
+						if(ptext){ if(m) q2.push(q2.#_m = false); q2.push(t.sep) }
+						lines.push(s2); s2=s4; q2=q3
+						maxW = lineW(widths, lines, offs)
+						_i0 = _i1 = _w = w = _len = 0
 					}
 					if(ty&8){
-						lines.push(s2)
+						s2.#sync(q2); lines.push(s2)
 						q2.#w = tainted ? NaN : w
 						tainted = false
-						w = 0
+						w = 0; last = -1
 						s2 = s2.sub(); s2.#q = q2 = new itxtstream()
-						maxW = typeof widths=='number'?widths:typeof widths=='function'?widths(lines.length, offs):widths[min(lines.length,widths.length-1)]
+						maxW = lineW(widths, lines, offs)
 						s2.#setv(q2)
 					}
 				}
@@ -1033,21 +961,23 @@ $.Shader.sdf = (src, o={}) => {
 						const v = q[idx++]
 						q2.push(v)
 						switch(s){
-							case SH: s2.#sh = q2.#_sh = v; break
-							case GEO: s2.#geo = q2.#_geo = v; break
-							case SC: s2.#sc = q2.#_sc = v; break
-							case YO: s2.#yo = q2.#_yo = v; break
-							case ST: s2.#st = q2.#_st = v; break
-							case SK: s2.#sk = q2.#_sk = v; break
-							case LSB: s2.#lsb = q2.#_lsb = v; break
-							case ARC: s2.#arc = q2.#_arc = v; break
+							case ADV: tainted = true; break
+							case SH: s2.#sh = v; break
+							case GEO: s2.#geo = v; break
+							case SC: s2.#sc = v; break
+							case YO: s2.#yo = v; break
+							case ST: s2.#st = v; break
+							case SK: s2.#sk = v; break
+							case LSB: s2.#lsb = v; break
+							case ARC: s2.#arc = v; break
 						}
-					}else if(Array.isArray(s)) s2.#v = q2.#_v = s
-					else if(typeof s == 'object') s2.#f = q2.#_f = s
-					else if(typeof s == 'boolean') s2.#m = q2.#_m = s
+					}else if(typeof s == 'string') s2.#m && (q2.#len += s.length)
+					else if(Array.isArray(s)) s2.#v = s
+					else if(typeof s == 'object') s2.#f = s
+					else if(typeof s == 'boolean') s2.#m = s
 				}
 				q2.#w = tainted ? NaN : w
-				lines.push(s2)
+				s2.#sync(q2); lines.push(s2)
 				return lines
 			}
 			toString(){
@@ -1163,7 +1093,7 @@ $.Shader.sdf = (src, o={}) => {
 			const b = this.ascend = base/sc
 			const p = pages.map(a => $.Texture.from(new URL(a,src).href, $.ANISOTROPY | $.SMOOTH, df.fieldType.toLowerCase().endsWith('msdf') ? $.Formats.RGB : $.Formats.RG, 1))
 			for(const {first,second,amount} of kernings) super.set(second+first*16777216, amount/s)
-			for(const {id,x,y,width,height,xoffset,yoffset,xadvance,page} of chars) super.set(id, {
+			for(const {id,x,y,width,height,xoffset,yoffset,xadvance,page} of chars) super.set(~id, {
 				x: xoffset*s, y: b-(yoffset-baselineOffset+height)*s,
 				w: width*s, h: height*s,
 				width: xadvance*s,
@@ -1186,7 +1116,7 @@ $.Shader.sdf = (src, o={}) => {
 				const g = this.get(~c) ?? this._default
 				if(!g) continue
 				if(recalc) aspr = -ctx.pixelRatio()*this.rangeFactor*spr
-				const ker = this.get(c+last*1114112) ?? 0; last = c
+				const ker = this.get(c+last*16777216) ?? 0; last = c
 				const w = g.width + lsb + lsb + ker
 				if(g.tex){
 					if(isSdf) V.x = off, V.y = aspr, ctx.drawRect(g.x+lsb+ker,g.y,g.w,g.h,g.tex,V,...v)
@@ -1203,7 +1133,7 @@ $.Shader.sdf = (src, o={}) => {
 				i += 1+(c>65535)
 				const g = this.get(~c) ?? this._default
 				if(!g) continue
-				const ker = this.get(c+last*1114112) ?? 0; last = c
+				const ker = this.get(c+last*16777216) ?? 0; last = c
 				w += g.width + lsb + ker
 			}
 			return w
