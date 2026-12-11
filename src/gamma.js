@@ -1,4 +1,4 @@
-// © 2025 Matthew Reiner. https://github.com/BlobTheKat/gamma
+// © 2025 Matthew Reiner. https://github.com/project-locus/gamma
 {
 const $ = globalThis
 Math.PI2 ??= Math.PI*2
@@ -219,7 +219,7 @@ const larr = [], _loopBoundary2 = () => {
 class t2D{
 	constructor(a=1,b=0,c=0,d=1,e=0,f=0){ this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f }
 	sub(){ return new t2D(this.a,this.b,this.c,this.d,this.e,this.f) }
-	subPersp(zsc=1){ return new t2t3D(this.a,this.b,this.c,this.d,this.e,this.f,0,0,zsc) }
+	subPersp(zsc=1){ return new t2t3D(this.a,this.b,0,this.c,this.d,0,this.e,this.f,zsc) }
 	sub3d(){ return new t3t2D(this.a,this.b,this.c,this.d,0,0,this.e,this.f) }
 	sub3dPersp(z0=0,zsc=1){ return new t3D(this.a,this.b,0,this.c,this.d,0,this.e*zsc,this.f*zsc,zsc,this.e*z0,this.f*z0,z0) }
 	reset(a=1,b=0,c=0,d=1,e=0,f=0){ if(typeof a=='object')({a,b,c,d,e,f}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f }
@@ -1293,7 +1293,7 @@ class Tex{
 	}
 }
 Tex.prototype.msaa = Tex.prototype._msaa = 0
-$.Drawable = () => new Drw2D({ s: null, _fb: gl.createFramebuffer(), w: 0, h: 0, m: 0, t: [] })
+$.Drawable = () => new Drw2D({ s: null, _fb: gl.createFramebuffer(), w: 0, h: 0, x: 0, y: 0, W: 0, H: 0, m: 0, n: 1, t: [] })
 $.Drawable.MAX_TARGETS = gl.getParameter(gl.MAX_COLOR_ATTACHMENTS)
 $.Drawable.DRAW_16F = !!gl.getExtension('EXT_color_buffer_half_float')
 $.Drawable.DRAW_32F = !!gl.getExtension('EXT_color_buffer_float')
@@ -1391,12 +1391,12 @@ class Drw2D extends t2D{
 	constructor(t,m=324306959,sp=geo2,s=$.Shader.DEFAULT,a=1,b=0,c=0,d=1,e=0,f=0){ super(a,b,c,d,e,f); this.t = t; this._mask = m; this._shp = sp; this._sh = s }
 	getTransform(){ return new t2D(this.a,this.b,this.c,this.d,this.e,this.f) }
 	sub(){ return new Drw2D(this.t,this._mask,this._shp,this._sh,this.a,this.b,this.c,this.d,this.e,this.f) }
-	subPersp(){ return new Drw2t3D(this.t,this._mask,this._shp,this._sh,this.a,this.b,this.c,this.d,this.e,this.f,0,0,1) }
+	subPersp(zsc=1){ return new Drw2t3D(this.t,this._mask,this._shp,this._sh,this.a,this.b,0,this.c,this.d,0,this.e,this.f,zsc) }
 	sub3d(){ return new Drw3t2D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,this.c,this.d,0,0,this.e,this.f) }
 	sub3dPersp(z0=0,zsc=1){ return new Drw3D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,0,this.c,this.d,0,this.e*zsc,this.f*zsc,zsc,this.e*z0,this.f*z0,z0) }
 	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
 	reset(a=1,b=0,c=0,d=1,e=0,f=0){ if(typeof a=='object')({a,b,c,d,e,f}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2 }
-	pixelRatio(){ return sqrt(abs(this.a*this.d-this.b*this.c)*this.t.w*this.t.h) }
+	pixelRatio(){ return sqrt(abs(this.a*this.d-this.b*this.c)*this.t.W*this.t.H) }
 	draw(...values){
 		const i = this._sh(6,values)
 		arr[i  ] = this.e; arr[i+1] = this.a; arr[i+2] = this.c
@@ -1447,7 +1447,7 @@ class Drw2t3D extends t2t3D{
 		const {i} = this
 		const v = (this.a*i-this.g*this.c) * (this.e*i-this.h*this.f)
 		- (this.d*i-this.g*this.f) * (this.b*i-this.h*this.c)
-		return sqrt(abs(v)*this.t.w*this.t.h)/(i*i)
+		return sqrt(abs(v)*this.t.W*this.t.H)/(i*i)
 	}
 	draw(...values){
 		const i = this._sh(9,values)
@@ -1601,6 +1601,24 @@ const genericDel = tx => {
 		if(tx.i >= 0) bound[tx.i] = null, tx.i = -1
 	}
 }
+// n: how many outputs are enabled with gl.drawBuffers(), which is part of the framebuffer's state. WebGL doesn't allow drawing with more enabled than the shader has
+const drawBuffers = (t, n) => {
+	const b = []
+	while(b.length < n) b.push(gl.COLOR_ATTACHMENT0+b.length)
+	gl.drawBuffers(b)
+	t.n = n
+}
+// w, h: size of the whole target (the mip level drawn to). x, y, W, H: area to draw to (viewport), in pixels, from the sub-texture's coordinates
+const setDrwArea = (t, tex, mip) => {
+	if(tex._msaa) t.x = t.y = 0, t.w = t.W = tex.width, t.h = t.H = tex.height, t.m = tex._msaa
+	else{
+		const {x, y, w, h} = tex, tw = t.w = max(1, tex.t.w>>mip), th = t.h = max(1, tex.t.h>>mip)
+		t.m = 0
+		t.W = round((x+w)*tw) - (t.x = round(x*tw))
+		t.H = round((y+h)*th) - (t.y = round(y*th))
+	}
+	if(curt == t) curt = lastd = null
+}
 const x = Object.getOwnPropertyDescriptors({
 	get width(){ return this.t.w },
 	get height(){ return this.t.h },
@@ -1616,10 +1634,12 @@ const x = Object.getOwnPropertyDescriptors({
 			i&&draw()
 			if(!curt||(curt.s?.s|0)!=s) d|=240
 			if(curfb != t._fb) gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, curfb = t._fb)
-			gl.viewport(0,0,t.w,t.h)
+			gl.viewport(t.x,t.y,t.W,t.H)
 			for(const texT of t.t) if(texT?.i>=0) gl.activeTexture(gl.TEXTURE0 + texT.i), gl.bindTexture(gl.TEXTURE_2D_ARRAY, null), bound[texT.i] = null, texT.i = -1
 			curt = t
 		}
+		const n = this._sh.outputs
+		if(t._fb && t.n != n) i&&draw(), drawBuffers(t, n)
 		if(d){
 			i&&draw()
 			if(d&15) gl.colorMask(m&1,m&2,m&4,m&8)
@@ -1659,7 +1679,7 @@ const x = Object.getOwnPropertyDescriptors({
 			if(!id){
 				if(t.t[0]){
 					gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, null)
-					if(t.t.length==1) t.w = t.h = t.m = t.t.length = 0
+					if(t.t.length==1) t.w = t.h = t.x = t.y = t.W = t.H = t.m = t.t.length = 0
 					else t.t[0]=null
 					t.s = null
 				}
@@ -1668,24 +1688,25 @@ const x = Object.getOwnPropertyDescriptors({
 			if(t.t[id]){
 				gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, 36063 + id, gl.RENDERBUFFER, null)
 				t.t[id] = null
-				if(id==t.t.length-1) do{ t.t.pop(); if(!id){ t.w = t.h = t.m = 0; break } }while(!t.t[--id])
+				if(id==t.t.length-1) do{ t.t.pop(); if(!id){ t.w = t.h = t.x = t.y = t.W = t.H = t.m = 0; break } }while(!t.t[--id])
 			}
 			return
 		}
-		const msaa = tex._msaa
+		const msaa = tex._msaa, src = tex
 		if(!msaa){
 			tex = tex.t
 			if(tex.i>=0) gl.activeTexture(gl.TEXTURE0 + tex.i), gl.bindTexture(gl.TEXTURE_2D_ARRAY, null), bound[tex.i] = null, tex.i = -1
 		}
 		if(t.t.length<=id){
-			if(!t.t.length) msaa ? (t.w = tex.width, t.h = tex.height, t.m = msaa) : (t.w = tex.w, t.h = tex.h, t.m = 0)
-			while(t.t.push(null)<id); t.t.push(tex)
+			if(!t.t.length) setDrwArea(t, src, mip)
+			while(t.t.length < id) t.t.push(null)
+			t.t.push(tex)
 		}else{
 			if(t.t[0]&&!id) gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, null)
 			t.t[id] = tex
 			a: {
 				for(let i = id; i--; ) if(t.t[i]) break a
-				msaa ? (t.w = tex.width, t.h = tex.height, t.m = msaa) : (t.w = tex.w, t.h = tex.h, t.m = 0)
+				setDrwArea(t, src, mip)
 			}
 		}
 		if(!id) t.s = tex
@@ -1695,6 +1716,12 @@ const x = Object.getOwnPropertyDescriptors({
 			if(slowFreshTargets && tex.o>>mip+12&1) zeroInit(tex, mip)
 			gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, id, tex._tex, mip, l)
 		}
+	},
+	setViewport(x=0, y=0, w=this.t.w, h=this.t.h){
+		const {t} = this
+		t.x = x; t.y = y
+		t.W = w; t.H = h
+		if(curt == t) curt = lastd = null
 	},
 	auto(w, h, msaa=0, ...f){
 		const t = this.t, ret = []
@@ -1729,7 +1756,7 @@ const x = Object.getOwnPropertyDescriptors({
 		i&&draw()
 		if(lastd == this) lastd = null
 		if(t.t[0]) gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, null)
-		t.w = t.h = t.m = 0
+		t.w = t.h = t.x = t.y = t.W = t.H = t.m = 0
 		if(curfb != t._fb) gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, curfb = t._fb), curt=lastd=null
 		for(let b = t.t.length; --b; ){
 			gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, b ? gl.COLOR_ATTACHMENT0+b-1 : gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, null)
@@ -1742,9 +1769,19 @@ const x = Object.getOwnPropertyDescriptors({
 		else r ??= 0, g ??= r, b ??= r, a ??= r
 		i&&draw()
 		if(lastd!==this) this._setv(), lastd = null
-		if(pmask&15) gl.clearColor(r, g, b, a)
+		const {t} = this
+		if(pmask&15){
+			gl.clearColor(r, g, b, a)
+			if(t.t.length > 2){
+				// Clear all targets, not just the ones the current shader outputs to. Integer targets can't be cleared this way and would cause an error
+				const a = []
+				for(let i = 1; i < t.t.length; i++){ const tx = t.t[i]; a.push(tx&&tx.f[3]>=0?(gl.COLOR_ATTACHMENT0-1)+i:0) }
+				gl.drawBuffers(a)
+				t.n = -1; lastd = null
+			}
+		}
 		if(pmask&256) gl.clearDepth(1e-19/d)
-		const s = sten?this.t.s:null
+		const s = sten?t.s:null
 		if(s){
 			const q = s.s=s.s+1&7
 			gl.clear(q?16640:(gl.stencilMask(255), 17664))
@@ -2163,7 +2200,7 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	outputs = typeof outputs=='number' ? [outputs] : outputs || []
 	if(outputs.length > $.Drawable.MAX_TARGETS) throw `Too many shader outputs (Drawable.MAX_TARGETS == ${$.Drawable.MAX_TARGETS})`
 	const matWidth = 3+vertex.three
-	const fnParams = [], fnBody = [''], vShaderHead = [`#version 300 es\nprecision highp float;precision highp int;layout(location=0)in mat3x${matWidth} m;layout(location=${maxAttribs-1})in uvec4 o0;out vec4 GL_v0;`], vShaderBody = [`void main(){gl_Position.xyw=vec${matWidth}(1.,GL_v0.xy${vertex.three?'z':''}=uintBitsToFloat(o0.xy${vertex.three?'z':''}))*m;gl_Position.xy=gl_Position.xy*2.-gl_Position.w;gl_Position.z=1e-19;gl_PointSize=1.;`], fShaderHead = [`#version 300 es\nprecision highp float;precision highp int;in vec4 GL_v0;\n#define color color0\n#define depth (1./gl_FragCoord.w)\n#define setDepth(f) (gl_FragDepth=1e-19/(f))\n#define dGetValue(a,b) (1e-19/fGetColor(a,b).x)\n#define dGetPixel(a,b,c) (1e-19/fGetPixel(a,b,c).x)\n#define pos GL_v0.xy${matWidth>3?'z':''}\n`+outputs.map((o,i) => `layout(location=${i})out ${!o?'':o==16||o==32?'u':'lowp '}vec4 color${i};`).join(';'),'']
+	const fnParams = [], fnBody = [''], vShaderHead = [`#version 300 es\nprecision highp float;precision highp int;layout(location=0)in mat3x${matWidth} m;layout(location=${maxAttribs-1})in uvec4 o0;out vec4 GL_v0;`], vShaderBody = [`void main(){gl_Position.xyw=vec${matWidth}(1.,GL_v0.xy${vertex.three?'z':''}=uintBitsToFloat(o0.xy${vertex.three?'z':''}))*m;gl_Position.xy=gl_Position.xy*2.-gl_Position.w;gl_Position.z=1e-19;gl_PointSize=1.;`], fShaderHead = [`#version 300 es\nprecision highp float;precision highp int;in vec4 GL_v0;\n#define color color0\n#define depth (1./gl_FragCoord.w)\n#define setDepth(f) (gl_FragDepth=1e-19/(f))\n#define dGetValue(a,b) (1e-19/fGetColor(a,b).x)\n#define dGetPixel(a,b,c) (1e-19/fGetPixel(a,b,c).x)\n#define pos GL_v0.xy${matWidth>3?'z':''}\n`+outputs.map((o,i) => `layout(location=${i})out ${!o?'':o==16||o==32?'u':'lowp '}vec4 color${i};`).join(''),'']
 	if(!ccext) fShaderHead[0]+='void GL_main();void main(){gl_FragDepth=1e-19*gl_FragCoord.w;GL_main();}\n#define main GL_main\n'
 	let used = 0, fCount = 0, iCount = 0, attrs = 0
 	const texCheck = []
@@ -2340,6 +2377,7 @@ vec4 fGetPixel(int u,ivec3 p,int l){${T||switcher(i=>`return texelFetch(GL_f[${i
 		gl.uniform1i(gl.getUniformLocation(program, i<fCount?'GL_f['+i+']':'GL_i['+(i-fCount)+']'), i>=fCount?maxTex+i-fCount:i)
 	s.vertex = vertex
 	s.three = vertex.three
+	s.outputs = outputs.length
 	return sh = s
 }
 let fdc = 0, fs = 0, fd = 0
@@ -2385,10 +2423,11 @@ $.flush = () => {
 	}
 	for(const f of onfl) try{f()}catch(e){Promise.reject(e)}
 }
-const ctx = $.ctx = new Drw2D(curt = {s: {s:0}, _fb: null, w: 0, h: 0, m: 0, t: []})
+const ctx = $.ctx = new Drw2D(curt = {s: {s:0}, _fb: null, w: 0, h: 0, x: 0, y: 0, W: 0, H: 0, m: 0, t: []})
 $.setSize = (w = 0, h = 0) => {
 	gl.canvas.width = w; gl.canvas.height = h
-	ctx.t.w = gl.drawingBufferWidth, ctx.t.h = gl.drawingBufferHeight
+	ctx.t.w = ctx.t.W = gl.drawingBufferWidth, ctx.t.h = ctx.t.H = gl.drawingBufferHeight
+	ctx.t.x = ctx.t.y = 0
 	if(curt == ctx.t) curt = lastd = null
 	ctx.t.s.s = 0
 }

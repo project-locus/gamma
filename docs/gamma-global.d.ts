@@ -1,4 +1,4 @@
-// © 2025 Matthew Reiner. https://github.com/BlobTheKat/gamma
+// © 2025 Matthew Reiner. https://github.com/project-locus/gamma
 /// <reference path="./gamma.d.ts" />
 export {}
 declare global{
@@ -1095,22 +1095,55 @@ declare global{
 	interface Drawable{
 		/** An opaque object that will compare === for a `Drawable` and its sub-`Drawable`s, which always point to the same draw targets */
 		readonly identity: opaque
-		/** The backing target's whole width in pixels */
+		/** The backing target's whole width in pixels. When drawing to a mipmap (see `.setTarget()`), this is the width of that mipmap */
 		readonly width: number
-		/** The backing target's whole height in pixels */
+		/** The backing target's whole height in pixels. When drawing to a mipmap (see `.setTarget()`), this is the height of that mipmap */
 		readonly height: number
 		/**
 		 * Set a drawable target for this drawable context
 		 * 
-		 * This method is not valid on the main context. Additionally, all targets added to a single `Drawable` must have the same width and height
+		 * This method is not valid on the main context. Additionally, all targets added to a single `Drawable` must have the same width and height, and **all texture targets must use the same sub-texture coordinates** (see below)
+		 *
+		 * If `target` is a sub-texture (see `Texture.sub()`, `Texture.crop()`), its coordinates, rounded to the nearest pixel, define the area that is drawn to: (0, 0) to (1, 1) is the bottom-left to top-right of the sub-texture, and anything outside is not drawn. The area must have a positive size. `.width`, `.height` and `.clear()` are still about the whole target
+		 *
+		 * The coordinates are read when calling this method. To draw to a different area of the same textures, call it again for each of them, or use `.setViewport()`
+		 * @example
+		 * ```js
+		 * // Draw to the left half of a texture
+		 * drw.setTarget(0, tex.sub(0, 0, .5, 1))
+		 * ```
 		 * @param id The slot ID to set the target on. See `Drawable()` and `Drawable.MAX_TARGETS`. Slot ID `-1` is a special slot reserved for depth/stencil buffers (See `Formats.DEPTH32F`, `Formats.STENCIL`, `Formats.DEPTH32F_STENCIL`)
-		 * @param target A texture or Texture.Surface to which draw operations should go to, or null to remove the current target at that slot. Note that sub-texture layer/crop are ignored, the drawable always draws to the entire layer
+		 * @param target A texture or Texture.Surface to which draw operations should go to, or null to remove the current target at that slot. Note that the sub-texture's layer is ignored, use the `layer` parameter instead
 		 * @param layer Draw to a specific layer of the texture (Default: 0)
-		 * @param mip Draw to a specific mipmap of the texture (Default: 0)
+		 * @param mip Draw to a specific mipmap of the texture (Default: 0). `.width` and `.height` are then the size of that mipmap. All targets must use mipmaps of the same size
 		 */
 		setTarget(id: number, target: Texture, layer?: number, mip?: number): void
 		setTarget(id: number, target: Texture.Surface): void
 		setTarget(id: number, target?: null): void
+		/**
+		 * Set the area of the target to draw to, in pixels. (0, 0) to (1, 1) is then the bottom-left to top-right of that area, and anything outside of it is not drawn. Call without arguments to draw to the whole target again
+		 *
+		 * This replaces the area defined by the sub-texture passed to `.setTarget()`, and is itself replaced the next time `.setTarget()` is called (or `setSize()`, for the main context). It is shared by all contexts that draw to the same target (see `.sub()`), and is not affected by `.reset()`
+		 *
+		 * `.width`, `.height` and `.clear()` are still about the whole target
+		 * @example
+		 * ```js
+		 * // Split screen
+		 * const w = ctx.width>>1
+		 * ctx.setViewport(0, 0, w)
+		 * drawPlayer1(ctx.sub())
+		 * ctx.setViewport(w, 0, w)
+		 * drawPlayer2(ctx.sub())
+		 * ctx.setViewport()
+		 * ```
+		 * @param x Left edge of the area, from the left of the target. Default: `0`
+		 * @param y Bottom edge of the area, from the bottom of the target. Default: `0`
+		 * @param width Width of the area. Default: the target's width
+		 * @param height Height of the area. Default: the target's height
+		 *
+		 * @performance Will create a light draw boundary (See `Drawable2D.draw()` for more info)
+		 */
+		setViewport(x?: number, y?: number, width?: number, height?: number): void
 		/**
 		 * Remove all currently bound targets, including the depth/stencil target (see `Drawable.setTarget()`)
 		 *
@@ -1173,7 +1206,9 @@ declare global{
 		 */
 		blend: Blend
 		/**
-		 * Clear the whole draw target to a solid color. This method is affected by `.mask & RGBA` and `.mask & DEPTH` but not stencil flags
+		 * Clear the whole draw target to a solid color, even if drawing to a sub-texture (see `.setTarget()`). This method is affected by `.mask & RGBA` and `.mask & DEPTH` but not stencil flags
+		 *
+		 * If there are several color targets, all of them are cleared regardless of the current shader's outputs, except for integer targets, which are left unchanged
 		 *
 		 * All color components are optional: `clear()` clears to transparent black, and `clear(v)` clears all 4 channels to `v`. Non-supplied `g`/`b`/`a` values default to `r`
 		 *
@@ -1234,7 +1269,7 @@ declare global{
 		geometry: Geometry2D
 
 		/**
-		 * The pixel ratio of the current transformation matrix. This is the geometric mean of the absolute values of the eigenvalues, or, in other words, sqrt(determinant), multiplied by the drawable's width and height. It can be used to determine appropriate mipmap levels for textures, and represents how many pixels one unit in the current transform space corresponds to on average on the draw target
+		 * The pixel ratio of the current transformation matrix. This is the geometric mean of the absolute values of the eigenvalues, or, in other words, sqrt(determinant), multiplied by the width and height of the area drawn to (see `.setTarget()`). It can be used to determine appropriate mipmap levels for textures, and represents how many pixels one unit in the current transform space corresponds to on average on the draw target
 		 * @performance This method is CPU-arithmetic, fast and usually inlined, however it uses a square root
 		 */
 		pixelRatio(): number
@@ -1892,7 +1927,7 @@ declare global{
 	 * @param options.defaults The default values for the parameters. If not provided, a suitable `0`-like default is used (`TEXTURE`/`FTEXTURE`/`ITEXTURE`/`UTEXTURE` cannot have a default value)
 	 * @param options.uniforms Shader uniforms (config). These have the same possible values as `params`
 	 * @param options.uniformDefaults The default values for the uniforms. If not provided, a suitable `0`-like default is used (`TEXTURE`/`FTEXTURE`/`ITEXTURE`/`UTEXTURE` cannot have a default value)
-	 * @param options.outputs The type of output for this shader, or an array of types for drawing to multiple targets at once (see `Drawable.setTarget()`; at most `Drawable.MAX_TARGETS` outputs). Each can be
+	 * @param options.outputs The type of output for this shader, or an array of types for drawing to multiple targets at once (see `Drawable.setTarget()`; at most `Drawable.MAX_TARGETS` outputs). Output 0 goes to slot 0 and so on. Targets in slots that the shader has no output for are left unchanged. Each can be
 	 * - `UINT` / `INT` for rendering to integer targets (the output is a `uvec4`)
 	 * - `FLOAT` for high precision targets (16F / 32F). The output is a `highp vec4`
 	 * - Any other value (e.g the default, `4`) for normal targets. The output is a `lowp vec4`, which uses the lowest precision available for performance reasons, and may be insufficient for some use cases

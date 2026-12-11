@@ -240,10 +240,14 @@ Gamma.gui = $ => {
 		#mouseHovering = false
 		#a = NaN; #b = NaN; #c = NaN; #d = NaN; #e = NaN; #f = NaN; #g = NaN; #h = NaN; #i = NaN; #sw = NaN; #sh = NaN; #twh = 0
 		#x0 = 0; #rw = -1; #y0 = 0; #rh = 0
+		// The texture can be bigger than the visible area, which then only uses the bottom left corner
+		// #pw, #ph: visible size in pixels, 0 if off screen
+		// #lastUsed: last time more than half of the texture was needed, #lw, #lh: biggest size needed since then
+		#pw = 0; #ph = 0; #lw = 0; #lh = 0; #lastUsed = 0
 		shader = $.Shader.DEFAULT
 		#values = [null]
 		setValues(a){this.#values=[this.#values[0],...a]}
-		options = 0; format = Formats.RGBA; mipmaps = 1
+		options = 0; format = Formats.RGBA; mipmaps = 1; allowOversized = true
 		#drw = Drawable(); #drw2 = null
 		replace(other){
 			this.child.removeDependency(this.invalidate)
@@ -255,7 +259,7 @@ Gamma.gui = $ => {
 		debug = null
 		draw(ctx, ictx, sw, sh){
 			let a, b, c, d, e, f, g, h, i, diff = true
-			const {width, height} = ctx
+			const {W: width, H: height} = ctx.t
 			ctx.scale(sw, sh)
 			// Tolerance of 1/4px
 			const tol1 = +this.tolerance, tg = this.#g, th = this.#h
@@ -283,27 +287,55 @@ Gamma.gui = $ => {
 				diff = false
 			}
 			if(this.#twh != (width|height<<16)){ this.#twh = width|height<<16; diff = true }
-			if(sw!=this.#sw||this._invalidated||diff||sh!=this.#sh){
+			let tex = this.#values[0], stale = false
+			if(tex){
+				const area = tex.width*tex.height
+				const lw = this.#lw = max(this.#lw, this.#pw), lh = this.#lh = max(this.#lh, this.#ph)
+				if(lw*lh*2 > area) this.#lastUsed = t, this.#lw = this.#lh = 0
+				// Bigger textures are kept for less time. At 4 bytes per pixel: 1MB -> 30s, 16MB -> 2.5s, 64MB -> 1s
+				else stale = t-this.#lastUsed > min(30, .5+8589934.592/area)
+			}
+			if(stale||sw!=this.#sw||this._invalidated||diff||sh!=this.#sh){
 				const bound = ctx.loopBoundary()
 				this.#sw = sw; this.#sh = sh; this._invalidated = false
 				this.#a = a; this.#b = b; this.#c = c; this.#d = d; this.#e = e; this.#f = f; this.#g = g; this.#h = h; this.#i = i
-				let tex = this.#values[0]
 				if(!bound){
-					this.#rw = -1
-					if(tex) this.#drw.setTarget(0, null), tex.delete(), this.#values[0] = null
+					this.#rw = -1; this.#pw = this.#ph = 0
+					if(stale) this.#drw.setTarget(0, null), tex.delete(), this.#values[0] = null
 				}else{
 					this.lastRedraw = t
 					const o = this.options
 					const x0 = floor(bound.x0*width), rw = ceil(bound.x1*width)-x0
 					const y0 = floor(bound.y0*height), rh = ceil(bound.y1*height)-y0
 					this.#x0 = x0/width; this.#rw = rw/width; this.#y0 = y0/height; this.#rh = rh/height
-					if(!tex||tex.format!=this.format||tex.width!=rw||tex.height!=rh||tex.mipmaps!=this.mipmaps){
-						tex?.delete()
-						tex = this.#values[0] = Texture(rw, rh, 1, o, this.format, this.mipmaps)
-						this.#drw.setTarget(0, tex)
-						this.mipmaps = tex.mipmaps; this.format = tex.format
+					this.#pw = rw; this.#ph = rh
+					let nw = rw, nh = rh, realloc = !tex||tex.format!=this.format||tex.mipmaps!=this.mipmaps
+					if(!realloc){
+						const tw = tex.width, th = tex.height
+						if(!this.allowOversized) realloc = tw!=rw||th!=rh
+						else if(rw>tw||rh>th){
+							// Probably still growing, leave some extra room
+							realloc = true
+							nw = rw>tw ? min(ceil(rw*1.25), Texture.MAX_WIDTH) : rw*2>tw ? tw : rw
+							nh = rh>th ? min(ceil(rh*1.25), Texture.MAX_HEIGHT) : rh*2>th ? th : rh
+						}else if(stale){
+							nw = max(rw, this.#lw); nh = max(rh, this.#lh)
+							realloc = nw*nh*2 <= tw*th
+						}
 					}
-					this.#drw.clear(0, 0, 0, 0)
+					if(realloc){
+						tex?.delete()
+						tex = this.#values[0] = Texture(nw, nh, 1, o, this.format, this.mipmaps)
+						this.#lastUsed = t; this.#lw = this.#lh = 0
+						this.mipmaps = tex.mipmaps; this.format = tex.format
+						this.#drw.setTarget(0, tex)
+					}
+					const uw = rw/tex.width, uh = rh/tex.height
+					if(uw!=tex.w||uh!=tex.h){
+						tex.w = uw; tex.h = uh
+						this.#drw.setViewport(0, 0, rw, rh)
+					}
+					if(!realloc) this.#drw.clear(0, 0, 0, 0)
 					if(tex.options != o) tex.options = o
 					this.ictx.reset()
 					const irw = 1/this.#rw, irh = 1/this.#rh

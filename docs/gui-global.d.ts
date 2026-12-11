@@ -291,7 +291,7 @@ declare global{
 		/**
 		 * Create a Layer, which draws its child to an offscreen texture and then draws that texture. The child is only redrawn when it is invalidated, when the space given changes, or when the layer's on-screen transform changes by more than `.tolerance`. This can save a lot of work for complex elements that rarely change.
 		 *
-		 * The texture covers only the part of the layer that is visible on screen, at screen resolution. Layers draw using the stencil buffer (see `Gamma.STENCIL`).
+		 * The texture covers only the part of the layer that is visible on screen, at screen resolution. To avoid reallocating it every time that size changes, the texture may be bigger than needed: it gets some extra room when it has to grow, and is only shrunk (or freed, if the layer is off screen) after going mostly unused for a while, which redraws the child once. This takes from 1 second for very big textures to 30 seconds for small ones. See `Layer.allowOversized` to always use a texture of the exact size. Layers draw using the stencil buffer (see `Gamma.STENCIL`).
 		 *
 		 * Input events are forwarded to the child through the layer's own input context (`.ictx`), with pointer positions converted to be relative to the layer.
 		 *
@@ -326,7 +326,13 @@ declare global{
 			/** Mipmap count of the backing texture. See `Texture()`. Changing it recreates the texture the next time the child is redrawn. If the texture can't have that many mipmaps, this is updated to the actual count. Default: `1` */
 			mipmaps: number
 			/**
-			 * The shader used to draw the backing texture onto the screen. The shader's first value is always the backing texture (so its first param should be a `COLOR`), followed by any values set with `.setValues()`. `pos` ranges from (0, 0) to (1, 1) over the visible part of the layer. Changing this doesn't cause the child to be redrawn. Default: `Shader.DEFAULT`
+			 * Whether the backing texture can be bigger than the visible part of the layer, to avoid reallocating it every time the size changes (see `GUI.Layer()`). The unused space is transparent, and the child's contexts and input coordinates only cover the visible part (see `Drawable.setTarget()`), although `.width` and `.height` are those of the whole texture.
+			 *
+			 * Set this to `false` if `.shader` samples outside of (0, 0) to (1, 1) or relies on `getSize()`, or if the layer uses repeating `.options` or `.mipmaps`, as the unused space would otherwise show up in the result. The texture is then recreated every time the size changes. Takes effect the next time the child is redrawn. Default: `true`
+			 */
+			allowOversized: boolean
+			/**
+			 * The shader used to draw the backing texture onto the screen. The shader's first value is always the backing texture (so its first param should be a `COLOR`), followed by any values set with `.setValues()`. `pos` ranges from (0, 0) to (1, 1) over the visible part of the layer. Unless `.allowOversized` is `false`, the texture itself may be bigger than that, so `getSize()` may return more than the visible size, and sampling outside of (0, 0) to (1, 1) may return transparent pixels instead of clamping to the edge. Changing this doesn't cause the child to be redrawn. Default: `Shader.DEFAULT`
 			 * @example
 			 * ```js
 			 * // Tint the layer using the default shader's tint value
