@@ -1,4 +1,4 @@
-/** Gamma pre-release. See license at https://github.com/BlobTheKat/gamma */
+/** Gamma pre-release. See license at https://github.com/project-locus/gamma */
 export {}
 declare global{
 	interface Float16Array{}

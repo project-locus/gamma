@@ -1,7 +1,7 @@
 import { minify } from 'terser'
 import fs, { promises as fsa } from 'fs'
 
-const WATERMARK = `/** Gamma pre-release. See license at https://github.com/BlobTheKat/gamma */\n`
+const WATERMARK = `/** Gamma pre-release. See license at https://github.com/project-locus/gamma */\n`
 
 const renames = {
 	__proto__: null,
@@ -141,7 +141,7 @@ const postprocessors = {
 
 const pr = []
 let allDefs = 'export type * from "./utils.d.ts"\n', allDefsGlobal = 'export type * from "./utils.d.ts"\n'
-for(const src of fs.readdirSync('docs')){
+for(const src of fs.readdirSync('docs').sort()){
 	if(src.startsWith('monolith')){
 		pr.push(fsa.unlink('docs/'+src).catch(_ => null))
 		continue
@@ -177,11 +177,12 @@ for(const p of pr) await p
 pr.length = 0
 fs.writeFileSync('docs/monolith.d.ts', allDefs.trimEnd())
 fs.writeFileSync('docs/monolith-global.d.ts', allDefsGlobal.trimEnd())
-let all = ''
+let all = ['']
 for(const src of fs.readdirSync('min')) pr.push(fsa.unlink('min/'+src).catch(_=>null))
 for(const p of pr) await p
 pr.length = 0
-for(const src of fs.readdirSync('src')){
+for(const src of fs.readdirSync('src').sort()){
+	let i = src == 'gamma.js' ? 0 : all.push('')-1
 	if(!src.endsWith('.js')) continue
 	pr.push(fsa.readFile('src/'+src)
 		.then(code => minify(code+'', tersers[src] ?? defaultTerser))
@@ -189,11 +190,10 @@ for(const src of fs.readdirSync('src')){
 			let {code} = res
 			const fn = postprocessors[src] ?? null
 			if(fn) code = fn(code)
-			if(src == 'gamma.js') all = code + all
-			else all += code
+			all[i] = code
 			return fsa.writeFile('min/'+src.slice(0, -3) + '.min.js', WATERMARK + code)
 		}))
 }
 for(const p of pr) await p
 pr.length = 0
-fs.writeFileSync('min/monolith.min.js', WATERMARK + all)
+fs.writeFileSync('min/monolith.min.js', WATERMARK + all.join(''))
