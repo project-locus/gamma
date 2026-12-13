@@ -55,6 +55,11 @@ const tersers = {
 			reserved: ['$', 'draw', ...'ixyzwhlabcdef', ...Object.values(renames), ...Object.keys(renames)],
 			properties: { regex: new RegExp('^(?!' + Object.keys(propRenames).join('|')+')_') }
 		}
+	},
+	'webgpu.js': {
+		compress: { passes: 3 },
+		// _setv and _shp are named in code generated for eval() (see Shader())
+		mangle: { properties: { regex: /^_(?!_|setv$|shp$)/ } }
 	}
 }, defaultTerser = {}
 

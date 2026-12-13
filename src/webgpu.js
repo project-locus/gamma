@@ -942,7 +942,7 @@ const resolveData = (val, cb, err) => {
 const extFormats = new Set(['r8unorm','r16float','r32float','rg8unorm','rg16float','rg32float','rgba8unorm','rgb10a2unorm','rgba16float','rgba32float'])
 
 // ---- glerse (GLSL ES 3.00 -> WGSL): https://github.com/BlobTheKat/glerse at cf8ec3535e, src/glerse.js and src/glerse-wgsl.js ----
-// Vendored unchanged except: `export` removed, BUILTINS switch reduced to es300Fragment. Loaded on first use of a GLSL shader
+// Vendored unchanged except: `export` removed, BUILTINS switch reduced to es300Fragment, toHalf/fromHalf taken from the backend. Loaded on first use of a GLSL shader
 const loadGlerse = () => {
 const { define, parse, builtins } = (() => { 'use strict'
 // glerse: GLSL ES 3.00 -> resolved, typed IR. See README.md for the IR.
@@ -1076,16 +1076,7 @@ const FLOAT = new Float32Array(1), INT = new Int32Array(FLOAT.buffer)
 const toBits = x => (FLOAT[0] = x, INT[0])
 const fromBits = x => (INT[0] = x, FLOAT[0])
 
-const toHalf = x => {
-  const sign = toBits(x) >>> 16 & 0x8000, exponent = (INT[0] >> 23 & 255) - 127, a = abs(x)
-  return sign | (a != a ? 0x7e00 : a >= 65520 ? 0x7c00
-    : exponent < -14 ? even(a * 2 ** 24)
-    : (exponent + 14 << 10) + even(a * 2 ** (10 - exponent)))
-}
-const fromHalf = h => {
-  const exponent = h >> 10 & 31, m = h & 1023
-  return (h >> 15 ? -1 : 1) * (exponent == 31 ? m ? NaN : Infinity : exponent ? 2 ** (exponent - 25) * (1024 + m) : m * 2 ** -24)
-}
+// toHalf, fromHalf: the backend's (same results)
 const pack = f => ([x, y]) => [f(x) & 65535 | f(y) << 16]
 const unpack = f => ([u]) => [f(u & 65535), f(u >>> 16)]
 
@@ -3318,8 +3309,10 @@ const F_STENCIL = $.Formats.STENCIL, F_RGBA = $.Formats.RGBA
 // so they are stored as a 24-bit float instead: for non-negative f32 <= 1, the sign bit and the top exponent bit are 0, so bits>>6 is
 // (7-bit exponent, 17-bit mantissa), and is monotonic in the value: comparisons are preserved. That code is stored as code/(2^24-1)
 const encDepth = d => { cvf[0] = min(max(d, 0), 1); return (cvu[0]+32>>>6)/16777215 }
-const WGSL_DEPTH = `fn GL_enc(d: f32) -> f32 { return f32((bitcast<u32>(clamp(d, 0., 1.))+32u)>>6u)/16777215.; }
-fn GL_dec(x: f32) -> f32 { return bitcast<f32>(u32(round(clamp(x, 0., 1.)*16777215.))<<6u); }
+// Vertex stage of a fullscreen triangle (3 vertices, no buffers)
+const FS_VERT = `@vertex fn v(@builtin(vertex_index)i:u32)->@builtin(position)vec4f{return vec4f(f32(i&1u)*4.-1.,f32(i>>1u)*4.-1.,0.,1.);}`
+const WGSL_DEPTH = `fn GL_enc(d:f32)->f32{return f32((bitcast<u32>(clamp(d,0.,1.))+32u)>>6u)/16777215.;}
+fn GL_dec(x:f32)->f32{return bitcast<f32>(u32(round(clamp(x,0.,1.)*16777215.))<<6u);}
 `
 const mainFmt = fmt(canvasFormat, 0, 4, U8, 0, 4, true, true, {noA: !(flags&2)})
 
@@ -3559,11 +3552,11 @@ const genMips = t => {
 	const f = t.f
 	if(t.m < 2 || f.int || f.dep || f.sten || !f.r) return
 	fl(); endPass()
-	mipModule ??= device.createShaderModule({code: `@group(0)@binding(0) var s: texture_2d<f32>;
-@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i&1u)*4.-1., f32(i>>1u)*4.-1., 0., 1.); }
-@fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4f {
-	let d = vec2i(textureDimensions(s))-1; let c = vec2i(p.xy)*2;
-	return (textureLoad(s, min(c, d), 0) + textureLoad(s, min(c+vec2i(1,0), d), 0) + textureLoad(s, min(c+vec2i(0,1), d), 0) + textureLoad(s, min(c+vec2i(1,1), d), 0))*.25;
+	mipModule ??= device.createShaderModule({code: `@group(0)@binding(0)var s:texture_2d<f32>;
+${FS_VERT}
+@fragment fn f(@builtin(position)p:vec4f)->@location(0)vec4f{
+let d=vec2i(textureDimensions(s))-1;let c=vec2i(p.xy)*2;
+return(textureLoad(s,min(c,d),0)+textureLoad(s,min(c+vec2i(1,0),d),0)+textureLoad(s,min(c+vec2i(0,1),d),0)+textureLoad(s,min(c+vec2i(1,1),d),0))*.25;
 }`})
 	mipLayout ??= device.createBindGroupLayout({entries: [{binding: 0, visibility: S_FRAGMENT, texture: {sampleType: 'unfilterable-float'}}]})
 	let pipe = mipMods.get(f.g)
@@ -3645,8 +3638,8 @@ const alphaOne = (t, x, y, l, mip, w, h) => {
 	if(!f.r || w <= 0 || h <= 0) return
 	let p = alphaPipes.get(f.g)
 	if(!p){
-		alphaModule ??= device.createShaderModule({code: `@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i&1u)*4.-1., f32(i>>1u)*4.-1., 0., 1.); }
-@fragment fn f() -> @location(0) vec4f { return vec4f(0., 0., 0., 1.); }`})
+		alphaModule ??= device.createShaderModule({code: `${FS_VERT}
+@fragment fn f()->@location(0)vec4f{return vec4f(0.,0.,0.,1.);}`})
 		alphaLayout ??= device.createPipelineLayout({bindGroupLayouts: []})
 		alphaPipes.set(f.g, p = device.createRenderPipeline({layout: alphaLayout, vertex: {module: alphaModule, entryPoint: 'v'}, fragment: {module: alphaModule, entryPoint: 'f', targets: [{format: f.g, writeMask: 8}]}, primitive: {topology: 'triangle-list'}}))
 	}
@@ -3664,12 +3657,12 @@ const alphaOne = (t, x, y, l, mip, w, h) => {
 const dpMods = {}, dpLayouts = {}, dpPipes = new Map()
 const dpSetup = (kind, f) => {
 	if(!dpMods[kind]){
-		const vs = `@group(0)@binding(1) var<uniform> o: vec4i;
-@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i&1u)*4.-1., f32(i>>1u)*4.-1., 0., 1.); }\n` + WGSL_DEPTH
-		dpMods[kind] = device.createShaderModule({code: kind == 'r' ? vs + `@group(0)@binding(0) var s: texture_depth_2d;
-@fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4f { let d = textureLoad(s, vec2i(p.xy)+o.xy, 0); return vec4f(select(d, GL_dec(d), o.z != 0), 0., 0., 0.); }`
-			: vs + `@group(0)@binding(0) var s: texture_2d<f32>;
-@fragment fn f(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 { let d = 1e-19/textureLoad(s, vec2i(p.xy)+o.xy, 0).x; return select(d, GL_enc(d), o.z != 0); }`})
+		const vs = `@group(0)@binding(1)var<uniform>o:vec4i;
+${FS_VERT}\n` + WGSL_DEPTH
+		dpMods[kind] = device.createShaderModule({code: kind == 'r' ? vs + `@group(0)@binding(0)var s:texture_depth_2d;
+@fragment fn f(@builtin(position)p:vec4f)->@location(0)vec4f{let d=textureLoad(s,vec2i(p.xy)+o.xy,0);return vec4f(select(d,GL_dec(d),o.z!=0),0.,0.,0.);}`
+			: vs + `@group(0)@binding(0)var s:texture_2d<f32>;
+@fragment fn f(@builtin(position)p:vec4f)->@builtin(frag_depth)f32{let d=1e-19/textureLoad(s,vec2i(p.xy)+o.xy,0).x;return select(d,GL_enc(d),o.z!=0);}`})
 		dpLayouts[kind] = device.createBindGroupLayout({entries: [
 			{binding: 0, visibility: S_FRAGMENT, texture: {sampleType: kind == 'r' ? 'depth' : 'unfilterable-float', viewDimension: '2d'}},
 			{binding: 1, visibility: S_FRAGMENT, buffer: {type: 'uniform', hasDynamicOffset: true, minBindingSize: 16}}
@@ -3736,14 +3729,14 @@ let scMods = null
 const sampleCopy = (s, t, x, y, l, mip, srcX, srcY, cw, ch) => {
 	const f = t.f, ms = s.msaa > 1, kind = f.int ? 'u' : 'd'
 	if(!scMods){
-		const vs = `@group(0)@binding(1) var<uniform> o: vec4i;
-@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i&1u)*4.-1., f32(i>>1u)*4.-1., 0., 1.); }\n`
+		const vs = `@group(0)@binding(1)var<uniform>o:vec4i;
+${FS_VERT}\n`
 		scMods = {}
 		for(const m of [0, 1]){
-			scMods['u'+m] = device.createShaderModule({code: vs + `@group(0)@binding(0) var s: texture${m ? '_multisampled' : ''}_2d<u32>;
-@fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4u { return textureLoad(s, vec2i(p.xy)+o.xy, 0); }`})
-			scMods['d'+m] = device.createShaderModule({code: vs + `@group(0)@binding(0) var s: texture_depth${m ? '_multisampled' : ''}_2d;
-@fragment fn f(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 { return textureLoad(s, vec2i(p.xy)+o.xy, 0); }`})
+			scMods['u'+m] = device.createShaderModule({code: vs + `@group(0)@binding(0)var s:texture${m ? '_multisampled' : ''}_2d<u32>;
+@fragment fn f(@builtin(position)p:vec4f)->@location(0)vec4u{return textureLoad(s,vec2i(p.xy)+o.xy,0);}`})
+			scMods['d'+m] = device.createShaderModule({code: vs + `@group(0)@binding(0)var s:texture_depth${m ? '_multisampled' : ''}_2d;
+@fragment fn f(@builtin(position)p:vec4f)->@builtin(frag_depth)f32{return textureLoad(s,vec2i(p.xy)+o.xy,0);}`})
 		}
 	}
 	const lk = kind + +ms
@@ -4460,11 +4453,11 @@ const quadClear = (t, cm, c) => {
 	if(!p){
 		clearBgl ??= device.createBindGroupLayout({entries: [{binding: 0, visibility: S_FRAGMENT, buffer: {type: 'uniform', hasDynamicOffset: true, minBindingSize: 16}}]})
 		let outs = ''
-		t.cf.forEach((f, k) => { if(f && !f.int) outs += `@location(${k}) c${k}: vec4f,` })
-		const code = `@group(0)@binding(0) var<uniform> c: vec4f;
-@vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i&1u)*4.-1., f32(i>>1u)*4.-1., 0., 1.); }
+		t.cf.forEach((f, k) => { if(f && !f.int) outs += `@location(${k})c${k}:vec4f,` })
+		const code = `@group(0)@binding(0)var<uniform>c:vec4f;
+${FS_VERT}
 ${outs ? `struct O{${outs}}
-@fragment fn f() -> O { var o: O; ${t.cf.map((f, k) => f && !f.int ? `o.c${k} = c;` : '').join('')} return o; }` : '@fragment fn f(){}'}`
+@fragment fn f()->O{var o:O;${t.cf.map((f, k) => f && !f.int ? `o.c${k} = c;` : '').join('')} return o;}` : '@fragment fn f(){}'}`
 		const mod = device.createShaderModule({code})
 		const ds = t.dsf
 		p = device.createRenderPipeline({
@@ -5059,12 +5052,12 @@ const texFns = (nF, nD, nI, wf = false, wi = false) => {
 	if(!(nF+nD+nI+wf+wi)) return ''
 	let s = ''
 	const sw = (cases, def) => `switch(u&255){${cases}default:{}}return ${def};`
-	for(let k = 0; k < nF; k++) s += `@group(1)@binding(${k}) var GL_f${k}: texture_2d_array<f32>;@group(1)@binding(${32+k}) var GL_s${k}: sampler;\n`
-	for(let k = 0; k < nD; k++) s += `@group(1)@binding(${64+k}) var GL_d${k}: texture_2d_array<f32>;\n`
-	for(let k = 0; k < nI; k++) s += `@group(1)@binding(${96+k}) var GL_i${k}: texture_2d_array<u32>;\n`
+	for(let k = 0; k < nF; k++) s += `@group(1)@binding(${k})var GL_f${k}:texture_2d_array<f32>;@group(1)@binding(${32+k})var GL_s${k}:sampler;\n`
+	for(let k = 0; k < nD; k++) s += `@group(1)@binding(${64+k})var GL_d${k}:texture_2d_array<f32>;\n`
+	for(let k = 0; k < nI; k++) s += `@group(1)@binding(${96+k})var GL_i${k}:texture_2d_array<u32>;\n`
 	// Nearest sampling for textures that cannot be filtered, with the texture's wrapping mode
-	if(nD+nI) s += `fn GL_wr(c: i32, n: i32, m: i32) -> i32 { if(m == 1){ return ((c%n)+n)%n; } if(m == 2){ let p = 2*n; let k = ((c%p)+p)%p; return select(k, p-1-k, k >= n); } return clamp(c, 0, n-1); }
-fn GL_lc(d: vec2u, L: u32, u: i32, p: vec3f) -> vec3i { let s = vec2i(d); let c = vec2i(floor(p.xy*vec2f(d))); let w = (u>>24)&15; return vec3i(GL_wr(c.x, s.x, w&3), GL_wr(c.y, s.y, w>>2), clamp(i32(round(p.z)), 0, i32(L)-1)); }\n`
+	if(nD+nI) s += `fn GL_wr(c:i32,n:i32,m:i32)->i32{if(m==1){return((c%n)+n)%n;}if(m==2){let p=2*n;let k=((c%p)+p)%p;return select(k,p-1-k,k>=n);}return clamp(c,0,n-1);}
+fn GL_lc(d:vec2u,L:u32,u:i32,p:vec3f)->vec3i{let s=vec2i(d);let c=vec2i(floor(p.xy*vec2f(d)));let w=(u>>24)&15;return vec3i(GL_wr(c.x,s.x,w&3),GL_wr(c.y,s.y,w>>2),clamp(i32(round(p.z)),0,i32(L)-1));}\n`
 	let fc = '', fp = '', uc = '', up = '', sz = ''
 	const size = T => `{return vec3i(vec2i(textureDimensions(${T},l)),i32(textureNumLayers(${T})));}`
 	// Unfilterable (D) slots hold encoded-depth textures too: their reads (dd) are decoded by GL_dd() when bit 28 is set
@@ -5080,28 +5073,28 @@ fn GL_lc(d: vec2u, L: u32, u: i32, p: vec3f) -> vec3i { let s = vec2i(d); let c 
 		fp += `case ${j}:{return GL_dd(textureLoad(${T},p.xy,p.z,l),u);}`
 		sz += `case ${j}:${size(T)}`
 	}
-	if(nD) s += `fn GL_dd(v: vec4f, u: i32) -> vec4f { if(((u>>28)&1) != 0){ return vec4f(GL_dec(v.x), v.yzw); } return v; }\n`
+	if(nD) s += `fn GL_dd(v:vec4f,u:i32)->vec4f{if(((u>>28)&1)!=0){return vec4f(GL_dec(v.x),v.yzw);}return v;}\n`
 	for(let k = 0; k < nI; k++){
 		const j = nF+nD+k, T = 'GL_i'+k
 		uc += `case ${j}:${near(T, false)}`
 		up += `case ${j}:{return textureLoad(${T},p.xy,p.z,l);}`
 		sz += `case ${j}:${size(T)}`
 	}
-	if(nF+nD || wf) s += `fn fGetColor(u: i32, p: vec3f) -> vec4f {${sw(fc, 'vec4f(0.)')}}
-fn fGetPixel(u: i32, p: vec3i, l: i32) -> vec4f {${sw(fp, 'vec4f(0.)')}}
-fn dGetValue(u: i32, p: vec3f) -> f32 { return 1e-19/fGetColor(u, p).x; }
-fn dGetPixel(u: i32, p: vec3i, l: i32) -> f32 { return 1e-19/fGetPixel(u, p, l).x; }\n`
-	if(nI || wi) s += `fn uGetColor(u: i32, p: vec3f) -> vec4u {${sw(uc, 'vec4u(0u)')}}
-fn uGetPixel(u: i32, p: vec3i, l: i32) -> vec4u {${sw(up, 'vec4u(0u)')}}
-fn iGetColor(u: i32, p: vec3f) -> vec4i { return bitcast<vec4i>(uGetColor(u, p)); }
-fn iGetPixel(u: i32, p: vec3i, l: i32) -> vec4i { return bitcast<vec4i>(uGetPixel(u, p, l)); }\n`
-	s += `fn getSize(u: i32, l: i32) -> vec3i {${sw(sz, 'vec3i(0)')}}\n`
+	if(nF+nD || wf) s += `fn fGetColor(u:i32,p:vec3f)->vec4f{${sw(fc, 'vec4f(0.)')}}
+fn fGetPixel(u:i32,p:vec3i,l:i32)->vec4f{${sw(fp, 'vec4f(0.)')}}
+fn dGetValue(u:i32,p:vec3f)->f32{return 1e-19/fGetColor(u,p).x;}
+fn dGetPixel(u:i32,p:vec3i,l:i32)->f32{return 1e-19/fGetPixel(u,p,l).x;}\n`
+	if(nI || wi) s += `fn uGetColor(u:i32,p:vec3f)->vec4u{${sw(uc, 'vec4u(0u)')}}
+fn uGetPixel(u:i32,p:vec3i,l:i32)->vec4u{${sw(up, 'vec4u(0u)')}}
+fn iGetColor(u:i32,p:vec3f)->vec4i{return bitcast<vec4i>(uGetColor(u,p));}
+fn iGetPixel(u:i32,p:vec3i,l:i32)->vec4i{return bitcast<vec4i>(uGetPixel(u,p,l));}\n`
+	s += `fn getSize(u:i32,l:i32)->vec3i{${sw(sz, 'vec3i(0)')}}\n`
 	return s
 }
 // A COLOR/FCOLOR/ICOLOR/UCOLOR param or uniform: v is the texture (or < 0 for a flat color), d the crop (or flat color)
 const colorFn = (name, t, v, d) => {
 	const T = t==14 ? 'vec4i' : t==15 ? 'vec4u' : 'vec4f', G = t==14 ? 'iGetColor' : t==15 ? 'uGetColor' : 'fGetColor'
-	return `fn ${name}(uv: vec2f) -> ${T} { let v = ${v}; let d = ${d}; if(v < 0){ return ${t==15 ? 'd' : `bitcast<${T}>(d)`}; } let c = bitcast<vec4f>(d); return ${G}(v, vec3f(uv*c.zw+c.xy, f32((v>>8)&65535))); }\n`
+	return `fn ${name}(uv:vec2f)-> ${T}{let v= ${v};let d= ${d};if(v<0){return ${t==15 ? 'd' : `bitcast<${T}>(d)`};}let c=bitcast<vec4f>(d);return ${G}(v,vec3f(uv*c.zw+c.xy,f32((v>>8)&65535)));}\n`
 }
 // Minimal preprocessor: object-like #define, applied to whole identifiers (not after a '.')
 const preprocess = (src, defs) => {
@@ -5305,14 +5298,14 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	if(fc+ic > nT) throw 'Too many textures/colors for this device'
 
 	// Vertex stage
-	let vi = `@location(0) m0: vec${matW}f, @location(1) m1: vec${matW}f`, vo = '@builtin(position) GL_p: vec4f, @location(0) v0: vec4f', copy = '', vbody = ''
+	let vi = `@location(0)m0:vec${matW}f,@location(1)m1:vec${matW}f`, vo = '@builtin(position)GL_p:vec4f,@location(0)v0:vec4f', copy = '', vbody = ''
 	const fields = ['i.m0', 'i.m1']
-	for(let k = 0; k < nA; k++) vi += `, @location(${3+k}) a${k}: ${chunkType(k, attrs)}`, fields.push('i.a'+k), copy += `o.a${k}=i.a${k};`
-	for(let k = 0; k < nV; k++) vi += `, @location(${3+nA+k}) o${k}: ${chunkType(k, vc)}`, fields.push('i.o'+k)
+	for(let k = 0; k < nA; k++) vi += `,@location(${3+k})a${k}:${chunkType(k, attrs)}`, fields.push('i.a'+k), copy += `o.a${k}=i.a${k};`
+	for(let k = 0; k < nV; k++) vi += `,@location(${3+nA+k})o${k}:${chunkType(k, vc)}`, fields.push('i.o'+k)
 	let loc = 1
-	for(let k = 1; k < vertex.nl; k++) vo += `, @location(${loc++}) v${k}: vec4f`
-	for(let k = 0; k < vertex.nf; k++) vo += `, @location(${loc++}) @interpolate(flat) V${k}: vec4u`
-	for(let k = 0; k < nA; k++) vo += `, @location(${loc++}) @interpolate(flat) a${k}: ${chunkType(k, attrs)}`
+	for(let k = 1; k < vertex.nl; k++) vo += `,@location(${loc++})v${k}:vec4f`
+	for(let k = 0; k < vertex.nf; k++) vo += `,@location(${loc++})@interpolate(flat)V${k}:vec4u`
+	for(let k = 0; k < nA; k++) vo += `,@location(${loc++})@interpolate(flat)a${k}:${chunkType(k, attrs)}`
 	for(const it of vertex.items){
 		const u = comps('i.o', it.src, it.sz, vc, `vec${it.sz}u`), V = it.flat ? 'V' : 'v'
 		vbody += it.flat ? `let GL_t${it.id}=${u};` : `let GL_t${it.id}=bitcast<${it.sz==1?'f32':`vec${it.sz}f`}>(${u});`
@@ -5322,22 +5315,22 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	}
 	const P = 2+three
 	const vsh = `struct GL_VI{${vi}}
-struct GL_VIP{${vi}, @location(2) m2: vec${matW}f}
+struct GL_VIP{${vi},@location(2)m2:vec${matW}f}
 struct GL_VO{${vo}}
-struct GL_VPB{s: vec4f, y: vec4f}
-@group(0)@binding(0) var<uniform> GL_VP: GL_VPB;
-fn GL_v(i: GL_VI, m2: vec${matW}f) -> GL_VO{
-	var o: GL_VO;
-	let p = bitcast<vec${P}f>(${comps('i.o', 0, P, vc, `vec${P}u`)});
-	let q = vec${matW}f(1., p);
-	let w = dot(q, m2);
-	o.GL_p = vec4f(dot(q, i.m0)*GL_VP.s.x+w*GL_VP.s.y, dot(q, i.m1)*GL_VP.s.z+w*GL_VP.s.w, 1e-19, w);
-	o.v0 = vec4f(p, ${three ? '' : '0., '}w);
-	${copy}${vbody}
-	return o;
+struct GL_VPB{s:vec4f,y:vec4f}
+@group(0)@binding(0)var<uniform>GL_VP:GL_VPB;
+fn GL_v(i:GL_VI,m2:vec${matW}f)->GL_VO{
+var o:GL_VO;
+let p=bitcast<vec${P}f>(${comps('i.o', 0, P, vc, `vec${P}u`)});
+let q=vec${matW}f(1.,p);
+let w=dot(q,m2);
+o.GL_p=vec4f(dot(q,i.m0)*GL_VP.s.x+w*GL_VP.s.y,dot(q,i.m1)*GL_VP.s.z+w*GL_VP.s.w,1e-19,w);
+o.v0=vec4f(p,${three ? '' : '0., '}w);
+${copy}${vbody}
+return o;
 }
-@vertex fn GL_vm(i: GL_VI) -> GL_VO{ return GL_v(i, vec${matW}f(1.${', 0.'.repeat(matW-1)})); }
-@vertex fn GL_vp(i: GL_VIP) -> GL_VO{ return GL_v(GL_VI(${fields}), i.m2); }
+@vertex fn GL_vm(i:GL_VI)->GL_VO{return GL_v(i,vec${matW}f(1.${', 0.'.repeat(matW-1)}));}
+@vertex fn GL_vp(i:GL_VIP)->GL_VO{return GL_v(GL_VI(${fields}),i.m2);}
 `
 	// Fragment stage
 	Object.assign(defs, {color: 'color0', pos: three ? 'GL_I.v0.xyz' : 'GL_I.v0.xy', depth: 'GL_I.v0.w', yDir: 'GL_VP.y.x', getColor: 'fGetColor', getPixel: 'fGetPixel'}, defs)
@@ -5345,10 +5338,10 @@ fn GL_v(i: GL_VI, m2: vec${matW}f) -> GL_VO{
 	const ff = glsl !== null && /\bgl_FrontFacing\b/.test(glsl)
 	const otypes = outputs.map(o => o==16||o==32)
 	const prelude = `${vsh}
-var<private> GL_I: GL_VO;
-${otypes.map((u, k) => `var<private> color${k}: vec4${u?'u':'f'};`).join('')}
-${usesDepth ? 'var<private> GL_D: f32;\nfn setDepth(f: f32){ GL_D = 1e-19/f; }' : ''}${ff ? '\nvar<private> GL_FF: bool;' : ''}
-${un ? `struct GL_UB{u: array<vec4u, ${un}>}\n@group(2)@binding(0) var<uniform> GL_U: GL_UB;` : ''}
+var<private>GL_I:GL_VO;
+${otypes.map((u, k) => `var<private>color${k}:vec4${u?'u':'f'};`).join('')}
+${usesDepth ? 'var<private>GL_D:f32;\nfn setDepth(f:f32){GL_D=1e-19/f;}' : ''}${ff ? '\nvar<private>GL_FF:bool;' : ''}
+${un ? `struct GL_UB{u:array<vec4u,${un}>}\n@group(2)@binding(0)var<uniform>GL_U:GL_UB;` : ''}
 ${WGSL_DEPTH}`
 	// Every name that texFns() can declare, for glerse to keep clear of
 	const allTex = texFns(nT, nT, nT, true, true)
@@ -5365,7 +5358,7 @@ ${WGSL_DEPTH}`
 		for(const k in defs) if(/^(v?param|uni)\d+$/.test(k)) gvars[k] = defs[k]
 		Object.assign(gvars, {pos: defs.pos, depth: defs.depth, gl_FragDepth: 'GL_D', gl_FrontFacing: 'GL_FF', gl_PointCoord: 'vec2f(.5)',
 			// gl_FragCoord counts from the bottom of the target
-			gl_FragCoord: 'vec4f(GL_I.GL_p.x, select(GL_VP.y.y-GL_I.GL_p.y, GL_I.GL_p.y, GL_VP.y.x > 0.), GL_I.GL_p.zw)'})
+			gl_FragCoord: 'vec4f(GL_I.GL_p.x,select(GL_VP.y.y-GL_I.GL_p.y,GL_I.GL_p.y,GL_VP.y.x>0.),GL_I.GL_p.zw)'})
 		let ir, r
 		try{ ir = glerse.parse(ghead + '\n' + glsl, glerse.define(gdecl.join('\n') + '\n' + GLSL_SAMPLER_FNS, glerse.builtins.es300Fragment)) }
 		catch(e){ throw glslError(e).replace(/ at (\d+):(\d+)$/, (_, l, c) => ` at ${l-1}:${c}`) }
@@ -5385,12 +5378,12 @@ ${WGSL_DEPTH}`
 	}
 	// Entry points. GL_fm: the shader. GL_fmN: the same without frag_depth, for targets without depth (WebGPU requires a depth
 	// aspect when it is written). GL_fmE: for targets with encoded depth (see encDepth()), always writes the depth
-	const fin = ff ? ', @builtin(front_facing) GL_ff: bool' : ''
+	const fin = ff ? ',@builtin(front_facing)GL_ff:bool' : ''
 	const fbegin = `GL_I = GL_in;${ff ? 'GL_FF = GL_ff;' : ''}${usesDepth ? 'GL_D = GL_in.GL_p.z;' : ''} ${mainFn}();`
-	const fo = otypes.map((u, k) => `@location(${k}) c${k}: vec4${u?'u':'f'}, `).join(''), fd = '@builtin(frag_depth) d: f32, '
+	const fo = otypes.map((u, k) => `@location(${k})c${k}:vec4${u?'u':'f'},`).join(''), fd = '@builtin(frag_depth)d:f32,'
 	const entry = (name, fields, d) => fields ? `struct ${name}_O{${fields}}
-@fragment fn ${name}(GL_in: GL_VO${fin}) -> ${name}_O{ ${fbegin} var GL_o: ${name}_O;${otypes.map((_, k) => `GL_o.c${k}=color${k};`).join('')}${d ? `GL_o.d=${d};` : ''} return GL_o; }\n`
-		: `@fragment fn ${name}(GL_in: GL_VO${fin}){ ${fbegin} }\n`
+@fragment fn ${name}(GL_in:GL_VO${fin})-> ${name}_O{${fbegin} var GL_o:${name}_O;${otypes.map((_, k) => `GL_o.c${k}=color${k};`).join('')}${d ? `GL_o.d=${d};` : ''} return GL_o;}\n`
+		: `@fragment fn ${name}(GL_in:GL_VO${fin}){${fbegin}}\n`
 	// The code of a variant, tex being its texFns()
 	const code = tex => `diagnostic(off, derivative_uniformity);
 ${prelude}${tex}${fdecl.join('')}
@@ -5415,12 +5408,12 @@ ${entry('GL_fm', usesDepth ? fo+fd : fo, usesDepth && 'GL_D')}${usesDepth ? entr
 	s.src = s.v.code
 	return s
 }
-$.Shader.UINT = $.Shader({wgsl: `fn main(){ color = param0; }`}, { params: $.UVEC4, outputs: $.UINT })
-$.Shader.BLACK = $.Shader({wgsl: `fn main(){ color = vec4f(0., 0., 0., 1.); }`})
-$.Shader.SIMPLE = $.Shader({wgsl: `fn main(){ color = param0; }`}, { params: [$.VEC4] })
-$.Shader.DEFAULT = $.Shader({wgsl: `fn main(){ color = param0(pos)*param1; }`}, { params: [$.COLOR, $.VEC4], defaults: [void 0, $.vec4.one] })
-$.Shader.COLOR_3D_XZ = $.Shader({wgsl: `fn main(){ color = param0(pos.xz); }`}, { params: [$.COLOR], vertex: $.Geometry3D.Vertex.DEFAULT })
-$.Shader.SHADED_3D = $.Shader({wgsl: `fn main(){ let c = param0(pos.xz); color = vec4f(c.rgb*(1.+dot(normalize(cross(dpdx(pos), dpdy(pos)*yDir)), param1)), c.a); }`}, { params: [$.COLOR, $.VEC3], defaults: [void 0, $.vec3(-.15,-.3,0)], vertex: $.Geometry3D.Vertex.DEFAULT })
+$.Shader.UINT = $.Shader({wgsl: `fn main(){color=param0;}`}, { params: $.UVEC4, outputs: $.UINT })
+$.Shader.BLACK = $.Shader({wgsl: `fn main(){color=vec4f(0.,0.,0.,1.);}`})
+$.Shader.SIMPLE = $.Shader({wgsl: `fn main(){color=param0;}`}, { params: [$.VEC4] })
+$.Shader.DEFAULT = $.Shader({wgsl: `fn main(){color=param0(pos)*param1;}`}, { params: [$.COLOR, $.VEC4], defaults: [void 0, $.vec4.one] })
+$.Shader.COLOR_3D_XZ = $.Shader({wgsl: `fn main(){color=param0(pos.xz);}`}, { params: [$.COLOR], vertex: $.Geometry3D.Vertex.DEFAULT })
+$.Shader.SHADED_3D = $.Shader({wgsl: `fn main(){let c=param0(pos.xz);color=vec4f(c.rgb*(1.+dot(normalize(cross(dpdx(pos),dpdy(pos)*yDir)),param1)),c.a);}`}, { params: [$.COLOR, $.VEC3], defaults: [void 0, $.vec3(-.15,-.3,0)], vertex: $.Geometry3D.Vertex.DEFAULT })
 
 /* ------------------------------------------------------------------------------------------------
  * Frame
