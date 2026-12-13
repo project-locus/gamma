@@ -249,10 +249,23 @@ declare global{
 		 * - bit 3 (8): Back button (`MOUSE.BACK`)
 		 * - bit 4 (16): Forward button (`MOUSE.FORWARD`)
 		 * - bit 5 (32): Pen eraser (`MOUSE.ERASER`)
+		 * - bits 8-15 (mask `0xff00`): Not buttons, but the kind of pointer (see `PointerState.kind`)
 		 *
-		 * The methods `has()`, `anyIn()`, `firstSet()`, `iter()`, etc... work on this bitmask just like they would for a `BitField`
+		 * The methods `has()`, `anyIn()`, `firstSet()`, `iter()`, etc... work on this bitmask just like they would for a `BitField`. They do not exclude the kind bits, so pass an upper bound where possible (e.g `ptr.anyIn(0, 8)`) to only consider actual buttons
 		 */
 		buttons: number
+		/**
+		 * The kind of pointer, stored in bits 8-15 of `.buttons`. Compare with `PointerState.MOUSE`, `PointerState.TOUCH`, `PointerState.PEN` or `PointerState.AIM_AND_POINT`
+		 *
+		 * To change it, modify `.buttons`, e.g `ptr.buttons = ptr.buttons & ~0xff00 | PointerState.TOUCH`
+		 * @example
+		 * ```js
+		 * if(ptr.kind == PointerState.PEN) drawStroke(ptr.pressure)
+		 * ```
+		 */
+		readonly kind: number
+		/** Whether this is a touch pointer, i.e whether the `PointerState.TOUCH` bit is set in `.buttons`. See `PointerState.kind` */
+		readonly isTouch: boolean
 		/** Shorthand for `has(0)`: whether the primary button is pressed (or, for touch/pen input, whether the pointer is touching the surface) */
 		readonly pressed: boolean
 		/**
@@ -273,13 +286,13 @@ declare global{
 		 */
 		vibrate: ((pattern: number | number[]) => void) | null
 
-		/** Whether the button at bit `btn` is pressed. See `PointerState.buttons` */
+		/** Whether the button at bit `btn` is pressed. Always `false` for bits 32 and above. See `PointerState.buttons` */
 		has(btn: number): boolean
 		/** Whether any button with bit in the range [`from`, `to`) is pressed. If `to` is not specified, checks every bit from `from` onwards */
 		anyIn(from?: number, to?: number): boolean
-		/** Whether every button with bit in the range [`from`, `to`) is pressed */
-		allIn(from: number, to: number): boolean
-		/** Returns the lowest button bit that is not pressed */
+		/** Whether every button with bit in the range [`from`, `to`) is pressed. Always `true` for an empty range (`to <= from`). Bits 32 and above are never set, so a non-empty range with `to` greater than 32 is always `false` */
+		allIn(from?: number, to?: number): boolean
+		/** Returns the lowest button bit that is not pressed, or 32 if every bit is set */
 		firstUnset(): number
 		/** Returns the lowest button bit that is pressed, or -1 if no buttons are pressed */
 		firstSet(): number
@@ -289,6 +302,11 @@ declare global{
 		[Symbol.iterator](): IterableIterator<number>
 		/** Call `cb` for every pressed button bit greater than or equal to `from`, in ascending order */
 		iter(cb: (btn: number) => any, from?: number): void
+
+		/** Pointer kind: mouse. This is 0, i.e the kind of any pointer with no kind bits set. See `PointerState.kind` */ static readonly MOUSE = 0
+		/** Pointer kind: touch input, e.g a finger. See `PointerState.kind` */ static readonly TOUCH = 256
+		/** Pointer kind: pen/stylus. See `PointerState.kind` */ static readonly PEN = 512
+		/** Pointer kind: a device aimed at the canvas from a distance. See `PointerState.kind` */ static readonly AIM_AND_POINT = 1024
 
 		/** Pointer hint: the default cursor. See `PointerState.setHint()` */ static readonly DEFAULT = 0
 		/** Pointer hint: no cursor. See `PointerState.setHint()` */ static readonly HIDDEN = 1
@@ -601,6 +619,21 @@ declare global{
 	 * @returns A promise resolving to `true` if both orientation and motion access were granted, `false` otherwise
 	 */
 	getOrientationPermission(): Promise<boolean>
+		/**
+		 * Whether the page has been granted audio permission. See `.getAudioPermission()`
+		 *
+		 * Not implemented yet: this is currently always `false`
+		 *
+		 * The permission belongs to the page, so this value is the same on every input context
+		 */
+		readonly audioPermission: boolean
+		/**
+		 * Ask the user for audio permission (see `.audioPermission`)
+		 *
+		 * Not implemented yet: this currently never prompts and always resolves to `false`
+		 * @returns A promise resolving to `true` if permission was granted, `false` otherwise
+		 */
+		getAudioPermission(): Promise<boolean>
 		/**
 		 * Scale the velocity estimate held in `.orientation`'s translation component by `factor`, leaving the rotation untouched. Call it regularly (e.g every frame with `factor = k ** dt` for some `0 < k < 1`) to counteract drift, letting the estimate decay towards 0 when the device is at rest
 		 * @param factor The factor to multiply the velocity by. Default: `0` (reset the velocity to 0)

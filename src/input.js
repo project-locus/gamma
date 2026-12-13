@@ -331,6 +331,11 @@ const GAMEPAD = Object.freeze({ A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT:
 class PointerState{
 	static DEFAULT = 0
 	static HIDDEN = 1
+	static MOUSE = 0
+	static TOUCH = 256
+	static PEN = 512
+	static AIM_AND_POINT = 1024
+	get kind(){ return this.buttons&0xff00 }
 	constructor(other = null){
 		if(other){
 			this.x = +other.x, this.y = +other.y
@@ -354,10 +359,10 @@ class PointerState{
 		this.setHint = other.setHint
 		this.vibrate = other.vibrate
 	}
-	has(btn){ return !!(this.buttons >> btn & 1) }
-	anyIn(from=0, to){ return !!(this.buttons >> from & (typeof to == 'number' ? ~(-1 << (to-from)) : -1)) }
-	allIn(from=0, to=0){ return (this.buttons >> from | (-1 << (to-from))) === -1 }
-	firstUnset(){ const b = ~this.buttons; return 31 - clz32(b&-b) }
+	has(btn){ return btn<32 && !!(this.buttons >> btn & 1) }
+	anyIn(from=0, to=32){ return from<32 && to >= from && !!(this.buttons >> from & (to<32 ? ~(-1 << (to-from)) : -1)) }
+	allIn(from=0, to=0){ return to <= from || (from<32 && to<=32 && (this.buttons >> from | -2 << (to-from-1)) === -1) }
+	firstUnset(){ const b = ~this.buttons; return b ? 31 - clz32(b&-b) : 32 }
 	firstSet(){ const b = this.buttons; return 31 - clz32(b&-b) }
 	lastSet(){ return 31 - clz32(this.buttons) }
 	[Symbol.iterator](){
@@ -370,12 +375,13 @@ class PointerState{
 		}}
 	}
 	iter(cb, from=0){
-		for(;;){
+		if(from < 32) for(;;){
 			const a = this.buttons&(-1<<from), x = 31-clz32(a&-a)
 			if(x<0) break; from = x+1; cb(x)
 		}
 	}
 	get pressed(){ return !!(this.buttons&1) }
+	get isTouch(){ return !!(this.buttons&256) }
 }
 const cursors = ['','none','context-menu','help','pointer','progress','wait','cell','crosshair','text','vertical-text','alias','copy','move','no-drop','not-allowed','grab','grabbing','e-resize','n-resize','ne-resize','nw-resize','s-resize','se-resize','sw-resize','w-resize','ew-resize','ns-resize','nesw-resize','nwse-resize','col-resize','row-resize','all-scroll','zoom-in','zoom-out']
 for(let i=2;i<cursors.length;i++) PointerState[cursors[i].toUpperCase().replace('-','_')] = i
@@ -471,7 +477,7 @@ class GamepadState extends BitField{
 
 const anySafari = typeof ApplePaySession != 'undefined'
 const oldSafari = anySafari && !('letterSpacing' in CanvasRenderingContext2D.prototype), ptrlockOpts = !navigator.platform.startsWith('Linux') && typeof netscape == 'undefined' && !oldSafari ? {unadjustedMovement:true} : undefined
-let oriPerm = !anySafari
+let oriPerm = !anySafari, auPerm = false
 class Ictx extends BitField{
 	next = null // for chaining contexts
 	wheel = {x: 0, y: 0} // accumulated wheel delta
@@ -493,6 +499,12 @@ class Ictx extends BitField{
 		if(oriPerm) return Promise.resolve(oriPerm)
 		let r1, a = window.DeviceOrientationEvent?.requestPermission?.()
 		return oriPerm = window.DeviceMotionEvent?.requestPermission?.()?.then(v => (r1 = v, a)).then(r2 => oriPerm = r1 == 'granted' && r2 == 'granted', () => oriPerm = false) ?? Promise.resolve(false)
+	}
+	get audioPermission(){ return auPerm === true }
+	getAudioPermission(){
+		if(auPerm) return Promise.resolve(auPerm)
+		// stub
+		return Promise.resolve(false)
 	}
 	// Clears listeners
 	reset(){
@@ -834,6 +846,8 @@ Gamma.input = ($, can = $.canvas) => {
 		ptr.x = e.offsetX/can.offsetWidth
 		ptr.y = 1-e.offsetY/can.offsetHeight
 		ptr.buttons = e.buttons, ptr.pressure = e.pressure
+		if(e.pointerType == 'touch') ptr.buttons |= 256
+		else if(e.pointerType == 'pen') ptr.buttons |= 512
 		// deg to rad
 		ptr.tiltX = e.tiltX*.017453292519943295
 		ptr.tiltY = e.tiltY*.017453292519943295
