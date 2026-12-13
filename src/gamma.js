@@ -920,7 +920,7 @@ let premultAlpha = true, lastPbo = null, lastPboSize = -1, pboUsed = false
 let zeroPbo = null, zeroPboSize = 0, zeroPboLastUsed = 0, zeroPboLastUsedSz = 0
 // Drawing-related global state
 let pmask = 302024719, sh = null, sv = null, shfCount = 0, shfMask = 0, shCount = 0
-let lastd = null, curt = null, curfb = null, boundUsed = 0, drawUsed = 0, shuniBind = 0, shpType = 5, shpStart = 0, shpLen = 4, shp = null, shpElT = 0
+let lastd = null, curt = null, curfb = null, boundUsed = 0, shuniBind = 0, shpType = 5, shpStart = 0, shpLen = 4, shp = null, shpElT = 0
 gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gl.createFramebuffer())
 const drawfb = gl.createFramebuffer(), buf = gl.createBuffer()
 gl.bindBuffer(gl.ARRAY_BUFFER, buf)
@@ -1236,13 +1236,13 @@ class Tex{
 		if((t.f[3]>>31) !== i) return -2
 		if(t.i >= 0){
 			const sl = -2147483648 >>> t.i-(maxTex-shfCount&i)
-			if(!(sl&(i^shfMask))) return boundUsed |= sl, drawUsed |= sl, t.i
+			if(!(sl&(i^shfMask))){ if(!(boundUsed&sl)) boundUsed |= sl; return t.i }
 			bound[t.i] = null, t.i = -1
 		}
 		if(!t._tex) Tex.load(t)
 		const j = clz32(~(boundUsed|i^shfMask))
 		if(j >= maxTex) return -1
-		boundUsed |= -2147483648>>>j; drawUsed |= -2147483648>>>j
+		boundUsed |= -2147483648>>>j
 		i = i ? maxTex+j-shfCount : j
 		const o = bound[i]; if(o) o.i = -1
 		gl.activeTexture(gl.TEXTURE0 + i)
@@ -1396,8 +1396,8 @@ $.Texture.from = (src, o = 0, fmt = $.Formats.RGBA, mips = 0) => {
 }
 
 const grow = ArrayBuffer.prototype.transfer ?
-	by=>{const j=i;drawUsed=0;if((i=j+by)>iarr.length){iarr=new Int32Array(iarr.buffer.transfer(i*8)),arr=new Float32Array(iarr.buffer)}return j}
-	: by=>{const j=i;drawUsed=0;if((i=j+by)>iarr.length){const oa=iarr;(iarr=new Int32Array(i*2)).set(oa,0);arr=new Float32Array(iarr.buffer)}return j}
+	by=>{const j=i;if((i=j+by)>iarr.length){iarr=new Int32Array(iarr.buffer.transfer(i*8)),arr=new Float32Array(iarr.buffer)}return j}
+	: by=>{const j=i;if((i=j+by)>iarr.length){const oa=iarr;(iarr=new Int32Array(i*2)).set(oa,0);arr=new Float32Array(iarr.buffer)}return j}
 class Drw2D extends t2D{
 	set shader(sh){ this._sh=typeof sh=='function'&&sh.three===false?sh:$.Shader.DEFAULT; if(lastd == this) lastd = null }
 	get shader(){ return this._sh }
@@ -1843,6 +1843,8 @@ Object.assign($.Blend = (src = 17, combine = 9, dst = 0, a2c = false) => src|dst
 	BEHIND: 149751,
 	INVERT: 154105
 })
+// The bit, in boundUsed, of texture unit u as Tex.auto(_, int) returned it (0 if u < 0)
+const unitBit = (u, int) => u < 0 ? 0 : -2147483648 >>> (u&255)-(maxTex-shfCount&int)
 function uniBind(bind){ boundUsed = 0; bind(); shuniBind = boundUsed }
 function draw(b = shuniBind){
 	gl.bufferData(gl.ARRAY_BUFFER, iarr, 35040, 0, i)
@@ -2223,7 +2225,7 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	const fnParams = [], fnBody = [''], vShaderHead = [`#version 300 es\nprecision highp float;precision highp int;layout(location=0)in mat3x${matWidth} m;layout(location=${maxAttribs-1})in uvec4 o0;out vec4 GL_v0;`], vShaderBody = [`void main(){gl_Position.xyw=vec${matWidth}(1.,GL_v0.xy${vertex.three?'z':''}=uintBitsToFloat(o0.xy${vertex.three?'z':''}))*m;gl_Position.xy=gl_Position.xy*2.-gl_Position.w;gl_Position.z=1e-19;gl_PointSize=1.;`], fShaderHead = [`#version 300 es\nprecision highp float;precision highp int;in vec4 GL_v0;\n#define color color0\n#define depth (1./gl_FragCoord.w)\n#define setDepth(f) (gl_FragDepth=1e-19/(f))\n#define dGetValue(a,b) (1e-19/fGetColor(a,b).x)\n#define dGetPixel(a,b,c) (1e-19/fGetPixel(a,b,c).x)\n#define pos GL_v0.xy${matWidth>3?'z':''}\n`+outputs.map((o,i) => `layout(location=${i})out ${!o?'':o==16||o==32?'u':'lowp '}vec4 color${i};`).join(''),'']
 	if(!ccext) fShaderHead[0]+='void GL_main();void main(){gl_FragDepth=1e-19*gl_FragCoord.w;GL_main();}\n#define main GL_main\n'
 	let used = 0, fCount = 0, iCount = 0, attrs = 0
-	const texCheck = []
+	const texCheck = [], held = []
 	const addAttr = (sz=0) => {
 		const id = ''+(attrs>>2)
 		const oStart = attrs&3, oEnd = ((attrs += sz)&3)||4
@@ -2258,14 +2260,16 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 		const A = t>13?'iarr[j+':'arr[j+'
 		const count = attrs
 		if(t>=12&&t<16){
-			texCheck.push(`let t${id}=-1;if(a${id}.t){if((t${id}=Tex.auto(a${id}.t,${-(t>13)}))==-1){i&&draw(shuniBind|drawUsed);t${id}=Tex.auto(a${id}.t,${-(t>13)})}t${id}|=a${id}.l<<8}`)
+			texCheck.push(`let t${id}=-1;if(a${id}.t){if((t${id}=Tex.auto(a${id}.t,${-(t>13)}))==-1){i&&draw(${['shuniBind', ...held].join('|')});t${id}=Tex.auto(a${id}.t,${-(t>13)})}t${id}|=a${id}.l<<8}`)
+			held.push(`unitBit(t${id},${-(t>13)})`)
 			const v = addAttr(1), v2 = addAttr(2), v3 = addAttr(2)
 			fShaderHead.push(`${t==12?'lowp ':t>13?'u':'highp '}vec4 param${id}(vec2 uv){int v=int(${v});if(v<0)return vec4(uintBitsToFloat(${v2}),uintBitsToFloat(${v3}));return ${t==12?'g':t>13?'uG':'fG'}etColor(v&255,vec3(uv*uintBitsToFloat(${v3})+uintBitsToFloat(${v2}),v>>8));}`)
 			fnBody.push(`iarr[j+${count}]=t${id};if(t${id}>=0)arr[j+${count+1}]=a${id}.x,arr[j+${count+2}]=a${id}.y,arr[j+${count+3}]=a${id}.w,arr[j+${count+4}]=a${id}.h;else ${A}${count+1}]=a${id}.x,${A}${count+2}]=a${id}.y,${A}${count+3}]=a${id}.z,${A}${count+4}]=a${id}.w`)
 			sz = 5
 		}else{
 			if(t>=28&&t<32){
-				texCheck.push(`let q${id}=Tex.auto(a${id}.t,${-(t>29)});if(q${id}==-1)i&&draw(shuniBind|drawUsed),q${id}=Tex.auto(a${id}.t,${-(t>29)})`)
+				texCheck.push(`let q${id}=Tex.auto(a${id}.t,${-(t>29)});if(q${id}==-1)i&&draw(${['shuniBind', ...held].join('|')}),q${id}=Tex.auto(a${id}.t,${-(t>29)})`)
+				held.push(`unitBit(q${id},${-(t>29)})`)
 				sz = 1
 			}
 			const v = addAttr(sz)

@@ -17,7 +17,7 @@ const renames = {
 	geo: '$g',
 	shuniBind: '$x',
 	boundUsed: '$X',
-	drawUsed: '$w',
+	unitBit: '$w',
 	uniBind: '$b',
 	shCount: '$u',
 	uniLocs: '$L',

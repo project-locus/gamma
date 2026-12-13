@@ -3410,8 +3410,8 @@ const grow = ArrayBuffer.prototype.transfer ?
  * ------------------------------------------------------------------------------------------------ */
 let texId = 0
 // Shader texture slots. Class 0: filterable float (texture + sampler), 1: unfilterable float (depth, 32F without float32-filterable), 2: uint
-// U: slots used by the batch, R: reserved by uniforms, W: used by the draw being added (kept through a flush in its middle)
-const bound = [[], [], []], U = [0, 0, 0], R = [0, 0, 0], W = [0, 0, 0], cap = [0, 0, 0], base = [0, 0, 0]
+// U: slots used by the batch, R: reserved by uniforms
+const bound = [[], [], []], U = [0, 0, 0], R = [0, 0, 0], cap = [0, 0, 0], base = [0, 0, 0]
 // Changes whenever what bind group 1 would hold may have: a slot's texture, or a texture's GPU texture/view/sampler (see getBg1())
 let bindEpoch = 0
 const wrapBits = o => (o&8?1:o&16?2:0) | (o&32?4:o&64?8:0)
@@ -3422,13 +3422,13 @@ const auto = (t, int) => {
 	if(t.src && !t.ld) Tex.load(t)
 	let k = t.k
 	// Bit 28: encoded depth (see encDepth())
-	if(k >= 0 && k < cap[c] && bound[c][k] === t){ U[c] |= 1<<k; W[c] |= 1<<k; return base[c]+k | (c ? wrapBits(t.o)<<24 | (t.f.enc ? 1<<28 : 0) : 0) }
+	if(k >= 0 && k < cap[c] && bound[c][k] === t){ U[c] |= 1<<k; return base[c]+k | (c ? wrapBits(t.o)<<24 | (t.f.enc ? 1<<28 : 0) : 0) }
 	const free = ~(U[c]|R[c]) & (cap[c] < 32 ? (1<<cap[c])-1 : -1)
 	if(!free) return -1
 	k = 31-clz32(free&-free)
 	const o = bound[c][k]; if(o) o.k = -1
 	bound[c][k] = t; t.k = k
-	U[c] |= 1<<k; W[c] |= 1<<k; bindEpoch++
+	U[c] |= 1<<k; bindEpoch++
 	return base[c]+k | (c ? wrapBits(t.o)<<24 | (t.f.enc ? 1<<28 : 0) : 0)
 }
 const unbind = t => {
@@ -4415,6 +4415,19 @@ const record = n => {
 		pass.drawIndexed(len, n, start, 0, fi)
 	}else pass.draw(len, n, start, fi)
 }
+// Flushes the batch when the draw being added runs out of slots, keeping those its textures already hold: ts are their auto()
+// results so far (slot | flags, negative if none). Called by the code that Shader() generates, only then
+const drawHeld = (...ts) => {
+	let k0 = 0, k1 = 0, k2 = 0
+	for(let t of ts){
+		if(t < 0) continue
+		t &= 255
+		if(t < base[1]) k0 |= 1<<t
+		else if(t < base[2]) k1 |= 1<<t-base[1]
+		else k2 |= 1<<t-base[2]
+	}
+	draw(k0, k1, k2)
+}
 // Record the current batch, if any. k0..k2: texture slots to keep reserved (see auto())
 function draw(k0 = 0, k1 = 0, k2 = 0){
 	if(i > bs){
@@ -5054,8 +5067,8 @@ const texFns = (nF, nD, nI, wf = false, wi = false) => {
 fn GL_lc(d: vec2u, L: u32, u: i32, p: vec3f) -> vec3i { let s = vec2i(d); let c = vec2i(floor(p.xy*vec2f(d))); let w = (u>>24)&15; return vec3i(GL_wr(c.x, s.x, w&3), GL_wr(c.y, s.y, w>>2), clamp(i32(round(p.z)), 0, i32(L)-1)); }\n`
 	let fc = '', fp = '', uc = '', up = '', sz = ''
 	const size = T => `{return vec3i(vec2i(textureDimensions(${T},l)),i32(textureNumLayers(${T})));}`
-	// Unfilterable (D) slots hold encoded-depth textures too: they are decoded by GL_dd() when bit 28 is set
-	const near = T => `{let c=GL_lc(textureDimensions(${T}),textureNumLayers(${T}),u,p);return GL_dd(textureLoad(${T},c.xy,c.z,0),u);}`
+	// Unfilterable (D) slots hold encoded-depth textures too: their reads (dd) are decoded by GL_dd() when bit 28 is set
+	const near = (T, dd) => `{let c=GL_lc(textureDimensions(${T}),textureNumLayers(${T}),u,p);return ${dd ? `GL_dd(textureLoad(${T},c.xy,c.z,0),u)` : `textureLoad(${T},c.xy,c.z,0)`};}`
 	for(let k = 0; k < nF; k++){
 		fc += `case ${k}:{return textureSample(GL_f${k},GL_s${k},p.xy,i32(round(p.z)));}`
 		fp += `case ${k}:{return textureLoad(GL_f${k},p.xy,p.z,l);}`
@@ -5063,14 +5076,14 @@ fn GL_lc(d: vec2u, L: u32, u: i32, p: vec3f) -> vec3i { let s = vec2i(d); let c 
 	}
 	for(let k = 0; k < nD; k++){
 		const j = nF+k, T = 'GL_d'+k
-		fc += `case ${j}:${near(T)}`
+		fc += `case ${j}:${near(T, true)}`
 		fp += `case ${j}:{return GL_dd(textureLoad(${T},p.xy,p.z,l),u);}`
 		sz += `case ${j}:${size(T)}`
 	}
 	if(nD) s += `fn GL_dd(v: vec4f, u: i32) -> vec4f { if(((u>>28)&1) != 0){ return vec4f(GL_dec(v.x), v.yzw); } return v; }\n`
 	for(let k = 0; k < nI; k++){
 		const j = nF+nD+k, T = 'GL_i'+k
-		uc += `case ${j}:${near(T)}`
+		uc += `case ${j}:${near(T, false)}`
 		up += `case ${j}:{return textureLoad(${T},p.xy,p.z,l);}`
 		sz += `case ${j}:${size(T)}`
 	}
@@ -5214,7 +5227,8 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 		const A = t>13?'iarr[j+':'arr[j+', off = attrs, n = id
 		if(t>=12&&t<16){
 			const int = t>13
-			texCheck.push(`t${n}=-1;if(a${n}.t){if((t${n}=auto(a${n}.t,${int}))==-1){draw(W[0],W[1],W[2]);if((t${n}=auto(a${n}.t,${int}))==-1&&starve(s,a${n}.t))continue L}if(t${n}>=0)t${n}|=a${n}.l<<8}`)
+			const held = tvars.length ? `drawHeld(${tvars})` : 'draw()'
+			texCheck.push(`t${n}=-1;if(a${n}.t){if((t${n}=auto(a${n}.t,${int}))==-1){${held};if((t${n}=auto(a${n}.t,${int}))==-1&&starve(s,a${n}.t))continue L}if(t${n}>=0)t${n}|=a${n}.l<<8}`)
 				tvars.push('t'+n)
 			fnBody.push(`iarr[j+${off}]=t${n};if(t${n}>=0)arr[j+${off+1}]=a${n}.x,arr[j+${off+2}]=a${n}.y,arr[j+${off+3}]=a${n}.w,arr[j+${off+4}]=a${n}.h;else ${A}${off+1}]=a${n}.x,${A}${off+2}]=a${n}.y,${A}${off+3}]=a${n}.z,${A}${off+4}]=a${n}.w`)
 			late.push(N => fdecl.push(colorFn('param'+n, t, `bitcast<i32>(${comp('GL_I.a', off, N)})`, comps('GL_I.a', off+1, 4, N, 'vec4u'))))
@@ -5224,7 +5238,8 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 			sz = 5
 		}else if(t>=28&&t<32){
 			const int = t>29
-			texCheck.push(`t${n}=a${n}?.t?auto(a${n}.t,${int}):-2;if(t${n}==-1){draw(W[0],W[1],W[2]);if((t${n}=auto(a${n}.t,${int}))==-1&&starve(s,a${n}.t))continue L}`)
+			const held = tvars.length ? `drawHeld(${tvars})` : 'draw()'
+			texCheck.push(`t${n}=a${n}?.t?auto(a${n}.t,${int}):-2;if(t${n}==-1){${held};if((t${n}=auto(a${n}.t,${int}))==-1&&starve(s,a${n}.t))continue L}`)
 				tvars.push('t'+n)
 			fnBody.push(`iarr[j+${off}]=t${n}`)
 			late.push(N => defs['param'+n] = `bitcast<i32>(${comp('GL_I.a', off, N)})`)
@@ -5382,7 +5397,7 @@ ${prelude}${tex}${fdecl.join('')}
 ${user}
 ${entry('GL_fm', usesDepth ? fo+fd : fo, usesDepth && 'GL_D')}${usesDepth ? entry('GL_fmN', fo, '') : ''}${entry('GL_fmE', fo+fd, `GL_enc(${usesDepth ? 'GL_D' : 'GL_in.GL_p.z'})`)}`
 	const ub = new ArrayBuffer(max(16, un*16))
-	fnBody[0] = `sz+=${attrs};if(lastd!==this){this._setv();const _shp=this._shp;if(sh!==s||sz!==shCount||shp!==_shp)useShader(s,sz,_shp)}`+(texCheck.length ? `let ${tvars};L:for(;;){W[0]=W[1]=W[2]=0;${texCheck.join(';')};break}` : '')+`const k=grow(sz),j=k+sz-${attrs}`
+	fnBody[0] = `sz+=${attrs};if(lastd!==this){this._setv();const _shp=this._shp;if(sh!==s||sz!==shCount||shp!==_shp)useShader(s,sz,_shp)}`+(texCheck.length ? `let ${tvars};L:for(;;){${texCheck.join(';')};break}` : '')+`const k=grow(sz),j=k+sz-${attrs}`
 	fnBody.push('return k')
 	const s = eval(`let __${states.join('')};const Fv=new Float32Array(ub),I=new Int32Array(ub),Uv=new Uint32Array(ub);const B=function(){${bindBody.join(';')};${bindBody.length?'s.ud=true;':''}R[0]=U[0];R[1]=U[1];R[2]=U[2]},s=function(sz,{${fnParams}}){${fnBody.join(';')}};s.uniforms=(function(${uniFnParams}){if(sh===s)fl();${uniFnBody.join(';')};s.ud=true;if(sh===s){U[0]=U[1]=U[2]=0;B()}});s.B=B;s`)
 	s.vertex = vertex
