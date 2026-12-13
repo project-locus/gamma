@@ -12,6 +12,7 @@ Status: tested only against a mocked GPUDevice in Node. The generated WGSL, incl
 
 ## Formats
 
+- **`ImageBitmap`s are assumed to be made with `Gamma.bitmapOpts`** (premultiplied, flipped). WebGL uploads ImageBitmaps unchanged, but WebGPU converts from the bitmap's alpha state and orientation, which can't be read. For a bitmap made differently, set properties on it before uploading: `premultiply` (whether its alpha is premultiplied), `flipY` (whether to flip it during upload, i.e. whether it is *not* already flipped), and optionally `colorSpace` (`'srgb'` or `'display-p3'`, the color space to convert to). For example, a bitmap made with `{premultiplyAlpha: 'none', imageOrientation: 'flipY'}` needs `bitmap.premultiply = false`. These properties work on other image sources too, overriding the defaults (premultiplied, flipped).
 - **`DEPTH32F_STENCIL` without the `depth32float-stencil8` feature** falls back to a 24-bit encoding of depth:
   - Depth precision is about 5 significant digits (relative error ≤ 2^-18).
   - **Read through a TEXTURE uniform in GLSL, these textures give encoded values, not depth.** TEXTURE params, `fGetColor(int, …)` and `readData()` decode them.

@@ -910,10 +910,15 @@ const fromHalf = h => {
 	return e==0 ? s*m*5.960464477539063e-8 : e==31 ? m ? NaN : s*Infinity : s*(1+m/1024)*2**(e-15)
 }
 
+// Bitmaps decoded here record how (see uploadOpts()), so that a later change to Gamma.bitmapOpts doesn't affect them
+const toBitmap = val => {
+	const premultiply = imageBitmapOpts.premultiplyAlpha == 'premultiply', flipY = imageBitmapOpts.imageOrientation != 'flipY'
+	return createImageBitmap(val, imageBitmapOpts).then(b => Object.assign(b, {premultiply, flipY}))
+}
 const _resolveData = (val, cb, err) => typeof val == 'string' ?
-	fetch(val).then(a => a.blob()).then(val => createImageBitmap(val, imageBitmapOpts)).then(cb, err)
+	fetch(val).then(a => a.blob()).then(toBitmap).then(cb, err)
 	: val instanceof Blob ?
-		createImageBitmap(val, imageBitmapOpts).then(cb, err)
+		toBitmap(val).then(cb, err)
 		: cb(val)
 // Arrays resolve to an array of images, which must all be the same size
 const resolveData = (val, cb, err) => {
@@ -3584,24 +3589,38 @@ const packRGB9E5 = (r, g, b) => {
 	if(round(m/d) == 512) d *= 2, e++
 	return (round(r/d) | round(g/d)<<9 | round(b/d)<<18 | e<<27)>>>0
 }
+// How to upload an image, from properties of the image if it has them:
+//   premultiply  whether the texture gets premultiplied alpha. WebGL uploads ImageBitmaps unchanged, but WebGPU converts from their
+//                alpha state, which can't be read: for an ImageBitmap, this is that state
+//   flipY        whether to flip the image vertically (textures have WebGL's bottom-up rows)
+//   colorSpace   the color space to convert to, 'srgb' (default) or 'display-p3'
+// Otherwise as WebGL: ImageBitmaps are taken to be made with Gamma.bitmapOpts (premultiplied and flipped by default), other sources
+// are premultiplied and flipped
+const uploadOpts = img => {
+	const bmp = img instanceof ImageBitmap, cs = img.colorSpace
+	return {
+		premultiply: !!(img.premultiply ?? (!bmp || imageBitmapOpts.premultiplyAlpha == 'premultiply')),
+		flipY: !!(img.flipY ?? (!bmp || imageBitmapOpts.imageOrientation != 'flipY')),
+		colorSpace: typeof cs == 'string' ? cs : undefined
+	}
+}
 const pasteExternal = (t, img, x, y, l, mip) => {
-	const f = t.f, w = img.width ?? img.displayWidth, h = img.height ?? img.displayHeight
+	const f = t.f, w = img.width ?? img.displayWidth, h = img.height ?? img.displayHeight, o = uploadOpts(img)
 	if(f.ext){
-		queue.copyExternalImageToTexture({source: img, flipY: !(img instanceof ImageBitmap)}, {texture: t.tex, mipLevel: mip, origin: [x, y, l], premultipliedAlpha: true}, [w, h])
+		queue.copyExternalImageToTexture({source: img, flipY: o.flipY}, {texture: t.tex, mipLevel: mip, origin: [x, y, l], premultipliedAlpha: o.premultiply, colorSpace: o.colorSpace}, [w, h])
 		// Formats without alpha are stored with 4 channels, and the copy brings the image's alpha: set it back to 1
 		if(f.noA) alphaOne(t, x, y, l, mip, w, h)
 		return
 	}
 	const packed = f.g == 'rg11b10ufloat' ? packR11G11B10 : f.g == 'rgb9e5ufloat' ? packRGB9E5 : null
 	if(!f.int && !packed){ console.warn('Gamma (WebGPU): cannot upload images to textures of format ' + f.g); return }
-	// Other formats: read the pixels through a 2D canvas (unpremultiplied), with rows bottom-up as for copies
-	const c = new OffscreenCanvas(w, h), c2 = c.getContext('2d')
+	// Other formats: read the pixels through a 2D canvas (unpremultiplied), flipped and premultiplied (packed float formats only) as for copies
+	const c = new OffscreenCanvas(w, h), c2 = c.getContext('2d', {colorSpace: o.colorSpace})
 	c2.drawImage(img, 0, 0)
 	const px = c2.getImageData(0, 0, w, h).data, ch = packed ? 1 : f.ch==3?4:f.ch, out = new f.A(w*h*ch)
 	for(let r = 0; r < h; r++){
-		const sr = img instanceof ImageBitmap ? r : h-1-r
-		// Packed float formats: premultiplied, like images uploaded to other float formats
-		if(packed) for(let i = 0, j = sr*w*4; i < w; i++, j += 4){ const a = px[j+3]/65025; out[r*w+i] = packed(px[j]*a, px[j+1]*a, px[j+2]*a) }
+		const sr = o.flipY ? h-1-r : r
+		if(packed) for(let i = 0, j = sr*w*4; i < w; i++, j += 4){ const a = o.premultiply ? px[j+3]/65025 : 1/255; out[r*w+i] = packed(px[j]*a, px[j+1]*a, px[j+2]*a) }
 		else for(let i = 0; i < w; i++) for(let k = 0; k < ch; k++) out[(r*w+i)*ch+k] = px[(sr*w+i)*4+k]
 	}
 	queue.writeTexture({texture: t.tex, mipLevel: mip, origin: [x, y, l]}, out, {bytesPerRow: w*f.gb, rowsPerImage: h}, [w, h, 1])
