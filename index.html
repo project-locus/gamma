@@ -15,8 +15,12 @@ To use the sources instead, load src/gamma.js OR src/webgpu.js (never both), the
 <script src="src/gui.js"></script>
 <script src="src/utils.js"></script-->
 <script type="module">
-	// ?webgpu: use the experimental WebGPU backend (see BROKEN.md)
-	const webgpu = new URLSearchParams(location.search).has('webgpu')
+	const params = new URLSearchParams(location.search)
+	// ?webgpu: use the experimental WebGPU backend (see WEBGPU_BROKEN.md)
+	const webgpu = params.has('webgpu')
+	// ?example=name: which of examples/ to run
+	let example = params.get('example')
+	if(!['3d', 'gui', 'msaa', 'snake', 'text_spiral', 'textarea'].includes(example)) example = 'gui'
 	await new Promise((r, j) => {
 		const s = document.createElement('script')
 		s.src = webgpu ? 'min/monolith-webgpu.min.js' : 'min/monolith.min.js'
@@ -60,6 +64,6 @@ To use the sources instead, load src/gamma.js OR src/webgpu.js (never both), the
 		[Symbol.toStringTag]: {value: 'Global', writable: false}
 	})
 	$.icon = null
-	import('./examples/gui.js')
+	import(`./examples/${example}.js`)
 </script></body>
 </html>
