@@ -20,7 +20,7 @@ Status: tested only against a mocked GPUDevice in Node. The generated WGSL, incl
 ## Sampling
 
 - **Integer, depth and unfilterable 32F textures sampled through slots** (COLOR params, `fGetColor`/`uGetColor`/`dGetValue` with a TEXTURE param) always read mip level 0, without anisotropy. Texel reads (`fGetPixel`, …) take any level.
-- **Fewer textures per draw.** Each shader's slots (`maxSampledTexturesPerShaderStage`, usually 16) are split between filterable-float, unfilterable-float and integer textures. TEXTURE uniforms in GLSL take slots away too. A single draw can therefore use fewer than 16 textures of one kind.
+- **Fewer textures per draw.** A shader's slots (`maxSampledTexturesPerShaderStage`, usually 16; GLSL TEXTURE uniforms take some) are split between filterable-float, unfilterable-float and integer textures. When a draw needs more of one kind, the shader switches to a variant with a different split, built the first time it's needed. There are at most 3 variants per shader. A draw that fits none of them leaves the extra textures out, with a warning. Each switch flushes the batch, so alternating between draws that need different splits costs batches.
 - **A texture can't be sampled in a pass that draws to it, even a different layer or mip of it.** An empty texture is sampled instead. WebGL allows sampling a layer or mip that isn't being drawn to.
 
 ## Draw targets

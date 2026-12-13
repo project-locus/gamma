@@ -1,6 +1,5 @@
 // © 2025 Matthew Reiner. https://github.com/project-locus/gamma
-{
-const $ = globalThis
+;(function($){ 'use strict';
 Math.PI2 ??= Math.PI*2
 Math.HALF_SQRT3 ??= .8660254037844386
 Math.clamp ??= (v, m, M) => v<m?m:v>M?M:v
@@ -921,7 +920,7 @@ let premultAlpha = true, lastPbo = null, lastPboSize = -1, pboUsed = false
 let zeroPbo = null, zeroPboSize = 0, zeroPboLastUsed = 0, zeroPboLastUsedSz = 0
 // Drawing-related global state
 let pmask = 302024719, sh = null, sv = null, shfCount = 0, shfMask = 0, shCount = 0
-let lastd = null, curt = null, curfb = null, boundUsed = 0, shuniBind = 0, shpType = 5, shpStart = 0, shpLen = 4, shp = null, shpElT = 0
+let lastd = null, curt = null, curfb = null, boundUsed = 0, drawUsed = 0, shuniBind = 0, shpType = 5, shpStart = 0, shpLen = 4, shp = null, shpElT = 0
 gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gl.createFramebuffer())
 const drawfb = gl.createFramebuffer(), buf = gl.createBuffer()
 gl.bindBuffer(gl.ARRAY_BUFFER, buf)
@@ -1237,13 +1236,13 @@ class Tex{
 		if((t.f[3]>>31) !== i) return -2
 		if(t.i >= 0){
 			const sl = -2147483648 >>> t.i-(maxTex-shfCount&i)
-			if(!(sl&(i^shfMask))) return boundUsed |= sl, t.i
+			if(!(sl&(i^shfMask))) return boundUsed |= sl, drawUsed |= sl, t.i
 			bound[t.i] = null, t.i = -1
 		}
 		if(!t._tex) Tex.load(t)
 		const j = clz32(~(boundUsed|i^shfMask))
 		if(j >= maxTex) return -1
-		boundUsed |= -2147483648>>>j
+		boundUsed |= -2147483648>>>j; drawUsed |= -2147483648>>>j
 		i = i ? maxTex+j-shfCount : j
 		const o = bound[i]; if(o) o.i = -1
 		gl.activeTexture(gl.TEXTURE0 + i)
@@ -1397,8 +1396,8 @@ $.Texture.from = (src, o = 0, fmt = $.Formats.RGBA, mips = 0) => {
 }
 
 const grow = ArrayBuffer.prototype.transfer ?
-	by=>{const j=i;if((i=j+by)>iarr.length){iarr=new Int32Array(iarr.buffer.transfer(i*8)),arr=new Float32Array(iarr.buffer)}return j}
-	: by=>{const j=i;if((i=j+by)>iarr.length){const oa=iarr;(iarr=new Int32Array(i*2)).set(oa,0);arr=new Float32Array(iarr.buffer)}return j}
+	by=>{const j=i;drawUsed=0;if((i=j+by)>iarr.length){iarr=new Int32Array(iarr.buffer.transfer(i*8)),arr=new Float32Array(iarr.buffer)}return j}
+	: by=>{const j=i;drawUsed=0;if((i=j+by)>iarr.length){const oa=iarr;(iarr=new Int32Array(i*2)).set(oa,0);arr=new Float32Array(iarr.buffer)}return j}
 class Drw2D extends t2D{
 	set shader(sh){ this._sh=typeof sh=='function'&&sh.three===false?sh:$.Shader.DEFAULT; if(lastd == this) lastd = null }
 	get shader(){ return this._sh }
@@ -1844,8 +1843,9 @@ Object.assign($.Blend = (src = 17, combine = 9, dst = 0, a2c = false) => src|dst
 	BEHIND: 149751,
 	INVERT: 154105
 })
+function uniBind(bind){ boundUsed = 0; bind(); shuniBind = boundUsed }
 function draw(b = shuniBind){
-	gl.bufferData(gl.ARRAY_BUFFER, iarr.subarray(0, i), 35040)
+	gl.bufferData(gl.ARRAY_BUFFER, iarr, 35040, 0, i)
 	fd += i; i /= shCount; fdc++; fs += i
 	shpElT ?
 	  gl.drawElementsInstanced(shpType&7, shpLen, shpElT, shpStart, i)
@@ -2258,14 +2258,14 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 		const A = t>13?'iarr[j+':'arr[j+'
 		const count = attrs
 		if(t>=12&&t<16){
-			texCheck.push(`let t${id}=-1;if(a${id}.t){if((t${id}=Tex.auto(a${id}.t,${-(t>13)}))==-1){i&&draw(b^boundUsed);t${id}=Tex.auto(a${id}.t,${-(t>13)})}t${id}|=a${id}.l<<8}`)
+			texCheck.push(`let t${id}=-1;if(a${id}.t){if((t${id}=Tex.auto(a${id}.t,${-(t>13)}))==-1){i&&draw(shuniBind|drawUsed);t${id}=Tex.auto(a${id}.t,${-(t>13)})}t${id}|=a${id}.l<<8}`)
 			const v = addAttr(1), v2 = addAttr(2), v3 = addAttr(2)
 			fShaderHead.push(`${t==12?'lowp ':t>13?'u':'highp '}vec4 param${id}(vec2 uv){int v=int(${v});if(v<0)return vec4(uintBitsToFloat(${v2}),uintBitsToFloat(${v3}));return ${t==12?'g':t>13?'uG':'fG'}etColor(v&255,vec3(uv*uintBitsToFloat(${v3})+uintBitsToFloat(${v2}),v>>8));}`)
 			fnBody.push(`iarr[j+${count}]=t${id};if(t${id}>=0)arr[j+${count+1}]=a${id}.x,arr[j+${count+2}]=a${id}.y,arr[j+${count+3}]=a${id}.w,arr[j+${count+4}]=a${id}.h;else ${A}${count+1}]=a${id}.x,${A}${count+2}]=a${id}.y,${A}${count+3}]=a${id}.z,${A}${count+4}]=a${id}.w`)
 			sz = 5
 		}else{
 			if(t>=28&&t<32){
-				texCheck.push(`let q${id}=Tex.auto(a${id}.t,${-(t>29)});if(q${id}<0)i&&draw(b^boundUsed),q${id}=Tex.auto(a${id}.t,${-(t>29)})`)
+				texCheck.push(`let q${id}=Tex.auto(a${id}.t,${-(t>29)});if(q${id}==-1)i&&draw(shuniBind|drawUsed),q${id}=Tex.auto(a${id}.t,${-(t>29)})`)
 				sz = 1
 			}
 			const v = addAttr(sz)
@@ -2341,7 +2341,7 @@ vec4 fGetPixel(int u,ivec3 p,int l){${T||switcher(i=>`return texelFetch(GL_f[${i
 	const fMask = 32-fCount&&(-1>>>fCount|0)
 	uniFnBody[0] = `i&&draw(0);if(sh!=s){gl.useProgram(program);switchShader(s,${fCount},${fMask},${matWidth>3 ? attrs+matWidth*(matWidth-1)+')' : `lv==shVao3?${attrs+9}:${attrs+6});switchVao(lv)`}}`
 	const bind = vlowest==maxAttribs-1?`gl.vertexAttribIPointer(${vlowest},${vertex._vcount&3},gl.UNSIGNED_INT,${vertex._vcount<<2},0)`:`for(let i=${maxAttribs-1},j=0;i>=${vlowest};i--,j+=16){gl.vertexAttribIPointer(i,i==${vlowest}?${vertex._vcount&3}:4,gl.UNSIGNED_INT,${vertex._vcount<<2},j)`
-	fnBody[0] = `sz+=${attrs};if(lastd!==this){this._setv();const sd=sh!=s,{_shp}=this,_st=_shp.t;if(sd||sz!=shCount){i&&draw(sd?0:shuniBind);switchShader(s,${fCount},${fMask},sz);if(sd)gl.useProgram(program),B();${matWidth>3 ? `}if(sv!=_st.v)i&&draw(),switchVao(_st.v);if(s!=_st.L||sz!=_st.Ls){i&&draw();if(!_st.Ls)setupGenericVao3(_st);setVao(sz>${8+attrs},0,false);_st.L=s;_st.Ls=sz` : `switchVao(lv=sz>${8+attrs}?shVao3:shVao)}if(lv.geo!=_st.b){i&&draw();gl.bindBuffer(gl.ARRAY_BUFFER,lv.geo=_st.b);${bind};gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,_st._elB)`}}if(shp!=_shp)_shp._setShp();}let b=boundUsed^shuniBind;`+texCheck.join(';')+`;const k=grow(sz),j=k+sz-${attrs}`
+	fnBody[0] = `sz+=${attrs};if(lastd!==this){this._setv();const sd=sh!=s,{_shp}=this,_st=_shp.t;if(sd||sz!=shCount){i&&draw(sd?0:shuniBind);switchShader(s,${fCount},${fMask},sz);if(sd)gl.useProgram(program),B();${matWidth>3 ? `}if(sv!=_st.v)i&&draw(),switchVao(_st.v);if(s!=_st.L||sz!=_st.Ls){i&&draw();if(!_st.Ls)setupGenericVao3(_st);setVao(sz>${8+attrs},0,false);_st.L=s;_st.Ls=sz` : `switchVao(lv=sz>${8+attrs}?shVao3:shVao)}if(lv.geo!=_st.b){i&&draw();gl.bindBuffer(gl.ARRAY_BUFFER,lv.geo=_st.b);${bind};gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,_st._elB)`}}if(shp!=_shp)_shp._setShp();}`+texCheck.join(';')+`;const k=grow(sz),j=k+sz-${attrs}`
 	fnBody.push('return k')
 	const setVao = (persp=false, off=0,nw=true) => {
 		const base = matWidth*(2+persp)
@@ -2379,7 +2379,7 @@ vec4 fGetPixel(int u,ivec3 p,int l){${T||switcher(i=>`return texelFetch(GL_f[${i
 		shVao3.geo = null
 		setVao(true)
 	}
-	const s = eval(`let ${matWidth<4?`lv=shVao3`:'__'}${states.length?states.join(''):''};const B=function(){${bindUniTexBody.join(';')};shuniBind=boundUsed},s=function(sz,{${fnParams}}){${fnBody.join(';')}};s.uniforms=(function(${uniFnParams}){${uniFnBody.join(';')};B()});s`), program = gl.createProgram()
+	const s = eval(`let ${matWidth<4?`lv=shVao3`:'__'}${states.length?states.join(''):''};const BT=function(){${bindUniTexBody.join(';')}},B=()=>uniBind(BT),s=function(sz,{${fnParams}}){${fnBody.join(';')}};s.uniforms=(function(${uniFnParams}){${uniFnBody.join(';')};B()});s`), program = gl.createProgram()
 	const v=gl.createShader(35633), f=gl.createShader(35632)
 	vShaderBody.push('}')
 	gl.shaderSource(v, vShaderHead.join('')+vShaderBody.join(''))
@@ -2426,6 +2426,7 @@ $.flush = () => {
 		gl.bindTexture(gl.TEXTURE_2D_ARRAY, bound[i] = null)
 		t.i = -1
 	}
+	sh = lastd = null
 	let now = performance.now()
 	if(now-lastClr>1000){
 		lastClr = now
@@ -2507,4 +2508,5 @@ return $}
 Object.assign($.Gamma, {
 	bitmapOpts: imageBitmapOpts,
 	STENCIL: 1, ALPHA_CHANNEL: 2, AUTO_CLEAR_BUFFER: 8, MSAA: 16
-})}
+})
+})(globalThis)

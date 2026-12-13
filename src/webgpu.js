@@ -1,7 +1,9 @@
 // © 2025 Matthew Reiner. https://github.com/project-locus/gamma
 // EXPERIMENTAL WebGPU backend. A replacement for gamma.js: load one or the other, not both
-// Differences from the WebGL2 backend are documented in BROKEN.md
-{
+// Differences from the WebGL2 backend are documented in WEBGPU_BROKEN.md
+// Strict mode, scoped to this file (the monolith builds concatenate it with other scripts). Sloppy-mode direct eval makes
+// every variable lookup of the generated draw code (see Shader()) dynamic, and every store a runtime call
+;(function(){ 'use strict'
 // ---- Shared with gamma.js (keep in sync): globals, polyfills, Transform classes ----
 const $ = globalThis
 Math.PI2 ??= Math.PI*2
@@ -3353,11 +3355,16 @@ $.vec4.normalize = a => { const d = 1/sqrt(a.x*a.x+a.y*a.y+a.z*a.z+a.w*a.w); ret
 let arr = new Float32Array(1024), iarr = new Int32Array(arr.buffer), i = 0, bs = 0
 let instBuf = device.createBuffer({size: 1<<20, usage: B_VERTEX|B_COPY_DST})
 const UA = DL.minUniformBufferOffsetAlignment
-const ring = { cap: 1<<16, used: 0, data: new Uint8Array(1<<16), buf: null, v: 0 }
+// v: changes with the buffer (bind groups that use it). e: changes whenever staged data is no longer valid (submit or new buffer)
+const ring = { cap: 1<<16, used: 0, data: new Uint8Array(1<<16), buf: null, v: 0, e: 0 }
 ring.buf = device.createBuffer({size: ring.cap, usage: B_UNIFORM|B_COPY_DST})
 // gen: id of the current (unsubmitted) command buffer. Resources stamped with .u == gen are referenced by it
 let enc = null, pass = null, passT = null, passSerial = 0, gen = 1
-let pSh = null, pPipe = null, pBg0 = -1, pBg1 = null, pBg2 = -1, pBg3 = null, pVb1 = null, pIb = null, pVp = false
+// Pass state, to skip redundant calls. pBg0/pBg2: dynamic offsets, pBg0b/pBg2b: the bind groups. pVb0Base: the int offset of
+// instance buffer binding (batches after it use firstInstance)
+let pSh = null, pPipe = null, pBg0 = -1, pBg0b = null, pBg1 = null, pBg2 = -1, pBg2b = null, pBg3 = null, pVb0 = null, pVb0Base = 0, pVb1 = null, pIb = null, pVp = false
+// Instance data below instLo (ints) is already in instBuf (see record())
+let instLo = 0
 const destroyLater = [], afterSubmit = []
 const kill = o => { if(o) o.u === gen ? destroyLater.push(o) : o.destroy() }
 const getEnc = () => enc ??= device.createCommandEncoder()
@@ -3365,14 +3372,14 @@ const endPass = () => { if(pass){ pass.end(); pass = passT = null } }
 const stage = (src, n) => {
 	let o = ring.used
 	if(o+n > ring.cap){
-		submitNow()
+		// Full: move to a bigger buffer rather than submit (which would end the render pass). What is staged so far is written
+		// to the current one, which commands recorded so far use
+		if(o) queue.writeBuffer(ring.buf, 0, ring.data.buffer, 0, o)
+		ring.buf.u = gen; kill(ring.buf)
+		let c = ring.cap*2; while(c < n) c *= 2
+		ring.buf = device.createBuffer({size: ring.cap = c, usage: B_UNIFORM|B_COPY_DST})
+		ring.data = new Uint8Array(c); ring.v++; ring.e++
 		o = 0
-		if(n > ring.cap){
-			let c = ring.cap; while(c < n) c *= 2
-			kill(ring.buf)
-			ring.buf = device.createBuffer({size: ring.cap = c, usage: B_UNIFORM|B_COPY_DST})
-			ring.data = new Uint8Array(c); ring.v++
-		}
 	}
 	ring.data.set(src.subarray(0, n), o)
 	ring.used = o + (n+UA-1 & -UA)
@@ -3382,11 +3389,12 @@ function submitNow(){
 	endPass()
 	if(bs){
 		if(bs*4 > instBuf.size){ kill(instBuf); instBuf = device.createBuffer({size: (bs*4+65535&-65536)*2, usage: B_VERTEX|B_COPY_DST}) }
-		queue.writeBuffer(instBuf, 0, iarr.buffer, 0, bs*4)
+		if(bs > instLo) queue.writeBuffer(instBuf, instLo*4, iarr.buffer, instLo*4, (bs-instLo)*4)
 	}
+	instLo = 0
 	if(ring.used) queue.writeBuffer(ring.buf, 0, ring.data.buffer, 0, ring.used)
 	if(enc) queue.submit([enc.finish()]), enc = null
-	gen++
+	gen++; ring.e++
 	if(i > bs) iarr.copyWithin(0, bs, i)
 	i -= bs; bs = 0; ring.used = 0
 	for(const o of destroyLater) o.destroy()
@@ -3402,8 +3410,10 @@ const grow = ArrayBuffer.prototype.transfer ?
  * ------------------------------------------------------------------------------------------------ */
 let texId = 0
 // Shader texture slots. Class 0: filterable float (texture + sampler), 1: unfilterable float (depth, 32F without float32-filterable), 2: uint
-const bound = [[], [], []], U = [0, 0, 0], R = [0, 0, 0], cap = [0, 0, 0], base = [0, 0, 0]
-let bgDirty = true
+// U: slots used by the batch, R: reserved by uniforms, W: used by the draw being added (kept through a flush in its middle)
+const bound = [[], [], []], U = [0, 0, 0], R = [0, 0, 0], W = [0, 0, 0], cap = [0, 0, 0], base = [0, 0, 0]
+// Changes whenever what bind group 1 would hold may have: a slot's texture, or a texture's GPU texture/view/sampler (see getBg1())
+let bindEpoch = 0
 const wrapBits = o => (o&8?1:o&16?2:0) | (o&32?4:o&64?8:0)
 // Returns the value to pass to the shader for this texture: slot | wrap<<24 (layer<<8 is or'd by the caller), -1 if no slot is free, -2 if the texture is of the wrong kind
 const auto = (t, int) => {
@@ -3412,13 +3422,13 @@ const auto = (t, int) => {
 	if(t.src && !t.ld) Tex.load(t)
 	let k = t.k
 	// Bit 28: encoded depth (see encDepth())
-	if(k >= 0 && k < cap[c] && bound[c][k] === t){ U[c] |= 1<<k; return base[c]+k | (c ? wrapBits(t.o)<<24 | (t.f.enc ? 1<<28 : 0) : 0) }
+	if(k >= 0 && k < cap[c] && bound[c][k] === t){ U[c] |= 1<<k; W[c] |= 1<<k; return base[c]+k | (c ? wrapBits(t.o)<<24 | (t.f.enc ? 1<<28 : 0) : 0) }
 	const free = ~(U[c]|R[c]) & (cap[c] < 32 ? (1<<cap[c])-1 : -1)
 	if(!free) return -1
 	k = 31-clz32(free&-free)
 	const o = bound[c][k]; if(o) o.k = -1
 	bound[c][k] = t; t.k = k
-	U[c] |= 1<<k; bgDirty = true
+	U[c] |= 1<<k; W[c] |= 1<<k; bindEpoch++
 	return base[c]+k | (c ? wrapBits(t.o)<<24 | (t.f.enc ? 1<<28 : 0) : 0)
 }
 const unbind = t => {
@@ -3426,7 +3436,7 @@ const unbind = t => {
 		const c = t.f.c
 		if(bound[c][t.k] === t){
 			if(U[c]>>t.k&1) fl()
-			bound[c][t.k] = null; bgDirty = true
+			bound[c][t.k] = null; bindEpoch++
 		}
 		t.k = -1
 	}
@@ -3458,7 +3468,7 @@ const createTex = t => {
 	const f = t.f
 	t.tex = device.createTexture({ size: [t.w, t.h, t.d], format: f.g, mipLevelCount: t.m, usage: texUsage(f) })
 	t.view = f.sten&&!f.dep ? null : t.tex.createView({ dimension: '2d-array', aspect: f.dep&&f.sten ? 'depth-only' : 'all' })
-	t.vs = null; t.smp = null
+	t.vs = null; t.smp = null; bindEpoch++
 }
 const newIdent = (f, w, h, d, m, o) => ({ tex: null, view: null, vs: null, f, src: null, ld: true, w, h, d, m, o: o&4095, k: -1, id: ++texId, smp: null, lmin: 0, lmax: 32, u: 0, att: 0, s: 0 })
 // A view of a single mip/layer, for use as a render target or copy/resolve destination
@@ -3925,19 +3935,19 @@ class Tex{
 		unbind(t)
 		kill(t.tex)
 		t.tex = t.view = t.vs = null; t.d = t.w = t.h = 0
-		bgCaches.clear()
+		bgCaches.clear(); bindEpoch++
 	}
 	get options(){ return this.t.o&4095 }
 	set options(o){
 		const {t} = this
 		if(t.k >= 0 && t.f.c == 0 && U[0]>>t.k&1) fl()
-		t.o = o&4095; t.smp = null; bgDirty = true
+		t.o = o&4095; t.smp = null; bindEpoch++
 	}
 	setMipmapRange(s=0, e=65535){
 		const {t} = this
 		if(t.src!==null) return
 		if(t.k >= 0 && t.f.c == 0 && U[0]>>t.k&1) fl()
-		t.lmin = min(max(0, s), 32); t.lmax = min(max(0, e), 32); t.smp = null; bgDirty = true
+		t.lmin = min(max(0, s), 32); t.lmax = min(max(0, e), 32); t.smp = null; bindEpoch++
 	}
 	genMipmaps(){
 		const {t} = this
@@ -4037,9 +4047,13 @@ const dsAttach = (f, view, clr) => {
 	if(f.sten) d.stencilLoadOp = clr?.s ? 'clear' : 'load', d.stencilClearValue = 0, d.stencilStoreOp = 'store'
 	return d
 }
+// Textures that are targets of the current pass (a bound one is replaced by a dummy in bind group 1, see getBg1())
+const passTargets = []
 const beginPass = (t, clr) => {
 	endPass()
 	if(!t.ok) return false
+	for(const x of passTargets) if(x.k >= 0){ bindEpoch++; break }
+	passTargets.length = 0
 	const ca = []
 	let ds = undefined
 	if(t.main){
@@ -4054,6 +4068,7 @@ const beginPass = (t, clr) => {
 			if(!x){ if(k) ca.push(null); continue }
 			if(!x.tex) return false
 			x.att = passSerial+1; x.u = gen
+			passTargets.push(x); if(x.k >= 0) bindEpoch++
 			if(!k){ ds = dsAttach(x.f, t.v[0], clr); continue }
 			const f = x.f, c = clr?.c && !f.int ? clr.c : null
 			ca.push({ view: t.v[k], loadOp: c ? 'clear' : 'load', clearValue: c ? f.noA ? [c[0], c[1], c[2], 1] : c : undefined, storeOp: 'store' })
@@ -4061,7 +4076,7 @@ const beginPass = (t, clr) => {
 	}
 	pass = getEnc().beginRenderPass({ colorAttachments: ca, depthStencilAttachment: ds })
 	passT = t; passSerial++
-	pSh = pPipe = null; pBg0 = -1; pBg1 = pBg3 = null; pBg2 = -1; pVb1 = null; pIb = null; pVp = false
+	pSh = pPipe = null; pBg0 = pBg2 = -1; pBg0b = pBg1 = pBg2b = pBg3 = null; pVb0 = pVb1 = null; pIb = null; pVp = false
 	if(t.dsf?.sten) pass.setStencilReference(255)
 	return true
 }
@@ -4080,8 +4095,8 @@ const vpf = new Float32Array(8), vpb = new Uint8Array(vpf.buffer)
 let vpT = null, vpV = -1, vpGen = 0, vpOff = 0, vpOk = false
 const vpRect = [0, 0, 0, 0]
 const stageVp = t => {
-	if(vpT === t && vpV === t.vv && vpGen === gen) return vpOk
-	vpT = t; vpV = t.vv; vpGen = gen; pVp = false
+	if(vpT === t && vpV === t.vv && vpGen === ring.e) return vpOk
+	vpT = t; vpV = t.vv; vpGen = ring.e; pVp = false
 	const x0 = max(t.x, 0), y0 = max(t.y, 0), x1 = min(t.x+t.W, t.w), y1 = min(t.y+t.H, t.h)
 	if(!(x1 > x0 && y1 > y0)) return vpOk = false
 	const rw = x1-x0, rh = y1-y0, sy = 2*t.H/rh, oy = 2*(t.y-y0)/rh-1
@@ -4090,7 +4105,7 @@ const stageVp = t => {
 	vpf[4] = t.flip ? 1 : -1; vpf[5] = t.h
 	vpRect[0] = x0; vpRect[1] = t.flip ? y0 : t.h-y1; vpRect[2] = rw; vpRect[3] = rh
 	vpOff = stage(vpb, 32)
-	vpGen = gen
+	vpGen = ring.e
 	return vpOk = true
 }
 
@@ -4101,6 +4116,15 @@ const bgl0 = device.createBindGroupLayout({entries: [{binding: 0, visibility: S_
 const emptyBgl = device.createBindGroupLayout({entries: []}), emptyBg = device.createBindGroup({layout: emptyBgl, entries: []})
 let bg0 = null, bg0v = -1
 const getBg0 = () => bg0v === ring.v ? bg0 : (bg0v = ring.v, bg0 = device.createBindGroup({layout: bgl0, entries: [{binding: 0, resource: {buffer: ring.buf, size: 32}}]}))
+// Uniform buffers (bind group 2): one layout and bind group per size (in vec4s), shared by shaders
+const ubgls = new Map(), ubgs = new Map()
+const getUbgl = un => { let L = ubgls.get(un); if(!L) ubgls.set(un, L = device.createBindGroupLayout({entries: [{binding: 0, visibility: S_VERTEX|S_FRAGMENT, buffer: {type: 'uniform', hasDynamicOffset: true, minBindingSize: un*16}}]})); return L }
+const getBg2 = un => {
+	let b = ubgs.get(un)
+	if(!b) ubgs.set(un, b = {v: -1, bg: null})
+	if(b.v !== ring.v) b.v = ring.v, b.bg = device.createBindGroup({layout: getUbgl(un), entries: [{binding: 0, resource: {buffer: ring.buf, size: un*16}}]})
+	return b.bg
+}
 const texLayouts = new Map(), bgCaches = new Map()
 let tlId = 0
 const getTexLayout = (nF, nD, nI) => {
@@ -4111,34 +4135,51 @@ const getTexLayout = (nF, nD, nI) => {
 	for(let k = 0; k < nF; k++) entries.push({binding: k, visibility: S_FRAGMENT, texture: {sampleType: 'float', viewDimension: '2d-array'}}, {binding: 32+k, visibility: S_FRAGMENT, sampler: {type: 'filtering'}})
 	for(let k = 0; k < nD; k++) entries.push({binding: 64+k, visibility: S_FRAGMENT, texture: {sampleType: 'unfilterable-float', viewDimension: '2d-array'}})
 	for(let k = 0; k < nI; k++) entries.push({binding: 96+k, visibility: S_FRAGMENT, texture: {sampleType: 'uint', viewDimension: '2d-array'}})
-	tl = { id: ++tlId, n: nF+nD+nI, caps: [nF, nD, nI], L: nF+nD+nI ? device.createBindGroupLayout({entries}) : emptyBgl }
+	tl = { id: ++tlId, n: nF+nD+nI, caps: [nF, nD, nI], ce: -1, cg: -1, cbg: null, sx: [], sv: [], L: nF+nD+nI ? device.createBindGroupLayout({entries}) : emptyBgl }
 	texLayouts.set(key, tl)
 	return tl
 }
-let lastBg1 = null, lastBg1Key = ''
 const getBg1 = tl => {
 	if(!tl.n) return emptyBg
-	let key = tl.id+'|'
-	const slots = [[], [], []]
-	for(let c = 0; c < 3; c++) for(let k = 0; k < tl.caps[c]; k++){
-		let x = bound[c][k]
-		if(!x || !x.tex || x.att === passSerial) x = dummy[c]
-		x.u = gen
-		slots[c].push(x)
-		key += x.id + (c ? ',' : ':' + (x.smp ?? getSampler(x)).id + ',')
+	// The last one of this layout, if no binding changed (bindEpoch, which also changes when a bound texture starts or stops
+	// being a target, see beginPass()) in the same command buffer (textures are stamped with gen)
+	if(tl.ce === bindEpoch && tl.cg === gen) return tl.cbg
+	tl.ce = bindEpoch; tl.cg = gen
+	// What the slots hold (tl.sx: textures, tl.sv: their views and samplers). The same views and samplers as tl.cbg: it's that one
+	const caps = tl.caps, sx = tl.sx, sv = tl.sv
+	let same = tl.cbg !== null, j = 0
+	for(let c = 0; c < 3; c++){
+		const b = bound[c], dm = dummy[c]
+		for(let k = 0; k < caps[c]; k++, j++){
+			let x = b[k]
+			if(!x || !x.tex || x.att === passSerial) x = dm
+			x.u = gen
+			const v = x.view, sm = c ? null : x.smp ?? getSampler(x)
+			if(sv[2*j] !== v || sv[2*j+1] !== sm) same = false, sv[2*j] = v, sv[2*j+1] = sm
+			sx[j] = x
+		}
 	}
-	if(key === lastBg1Key) return lastBg1
-	let bg = bgCaches.get(key)
-	if(!bg){
-		const entries = []
-		slots[0].forEach((x, k) => entries.push({binding: k, resource: x.view}, {binding: 32+k, resource: x.smp}))
-		slots[1].forEach((x, k) => entries.push({binding: 64+k, resource: x.view}))
-		slots[2].forEach((x, k) => entries.push({binding: 96+k, resource: x.view}))
-		if(bgCaches.size > 1024) bgCaches.clear()
-		bgCaches.set(key, bg = device.createBindGroup({layout: tl.L, entries}))
+	if(same) return tl.cbg
+	// Cached by a hash of the texture and sampler ids, checked against the views and samplers
+	let h = tl.id
+	for(let k = 0; k < j; k++) h = Math.imul(h ^ sx[k].id, 0x9e3779b1) ^ (k < caps[0] ? sv[2*k+1].id : 0)
+	const list = bgCaches.get(h)
+	if(list) for(const e of list){
+		const a = e.sv
+		let k = 0
+		while(k < a.length && a[k] === sv[k]) k++
+		if(k === a.length && e.tl === tl) return tl.cbg = e.bg
 	}
-	lastBg1Key = key
-	return lastBg1 = bg
+	const entries = [], f = caps[0], d = f+caps[1]
+	for(let k = 0; k < j; k++){
+		if(k < f) entries.push({binding: k, resource: sv[2*k]}, {binding: 32+k, resource: sv[2*k+1]})
+		else entries.push({binding: k < d ? 64+k-f : 96+k-d, resource: sv[2*k]})
+	}
+	if(bgCaches.size > 1024) bgCaches.clear()
+	const bg = device.createBindGroup({layout: tl.L, entries})
+	if(list) list.push({tl, sv: sv.slice(0, 2*j), bg})
+	else bgCaches.set(h, [{tl, sv: sv.slice(0, 2*j), bg}])
+	return tl.cbg = bg
 }
 // Bind group 3: the textures of GLSL sampler uniforms (s.g3, see Shader()), from s.T3. A float texture that cannot be filtered needs
 // another binding type (and a nearest sampler): bit k of m3 is set when entry k has one, and selects a pipeline layout
@@ -4148,7 +4189,7 @@ const g3Mask = s => {
 	return m3
 }
 const layout3 = (s, m3) => {
-	let L = s.L3.get(m3)
+	let L = s.v.L3.get(m3)
 	if(L) return L
 	const entries = []
 	s.g3.forEach((e, k) => {
@@ -4157,7 +4198,7 @@ const layout3 = (s, m3) => {
 		if(e.sb !== null) entries.push({binding: e.sb, visibility: S_FRAGMENT, sampler: {type: uf ? 'non-filtering' : 'filtering'}})
 	})
 	const bgl = device.createBindGroupLayout({entries})
-	s.L3.set(m3, L = {id: ++tlId, bgl, layout: device.createPipelineLayout({bindGroupLayouts: [bgl0, s.tl.L, s.ubgl, bgl]})})
+	s.v.L3.set(m3, L = {id: ++tlId, bgl, layout: device.createPipelineLayout({bindGroupLayouts: [bgl0, s.v.tl.L, s.ubgl, bgl]})})
 	return L
 }
 const X3 = []
@@ -4201,9 +4242,23 @@ const blendComp = (op, s, d) => (op = OPS[op] ?? 'add', op == 'min' || op == 'ma
 const chunkFmt = (k, n) => { const sz = min(4, n-(k<<2)); return sz == 1 ? 'uint32' : 'uint32x'+sz }
 let warnedType = false
 const getPipeline = (s, t, persp, type, cull, ifmt, m3) => {
-	const plane = t.s ? t.s.s&7 : 0
+	// The last few combinations of this shader variant, most recent first, before the full lookup
+	const plane = t.s ? t.s.s&7 : 0, pc = s.v.pc
+	for(let k = 0; k < pc.length; k++){
+		const c = pc[k]
+		if(c.t === t && c.sig === t.sig && c.pm === pmask && c.plane === plane && c.persp === persp && c.type === type && c.cull === cull && c.ifmt === ifmt && c.m3 === m3){
+			if(k) pc.splice(k, 1), pc.unshift(c)
+			return c.p
+		}
+	}
+	const p = getPipeline1(s, t, persp, type, cull, ifmt, m3, plane)
+	if(pc.unshift({t, sig: t.sig, pm: pmask, plane, persp, type, cull, ifmt, m3, p}) > 4) pc.pop()
+	return p
+}
+const getPipeline1 = (s, t, persp, type, cull, ifmt, m3, plane) => {
 	const key = (persp?'p':'')+type+cull+(ifmt||'')+'|'+t.sig+'|'+pmask+'|'+plane+'|'+m3
-	let p = s.P.get(key)
+	const P = s.v.P
+	let p = P.get(key)
 	if(p !== undefined) return p
 	const m = pmask, sc = t.sc
 	const noBlend = (m<<1>>12) == 147473
@@ -4218,7 +4273,7 @@ const getPipeline = (s, t, persp, type, cull, ifmt, m3) => {
 	})
 	if(bad){
 		if(!warnedType) warnedType = true, console.warn('Gamma (WebGPU): shader output type (float/integer) does not match the draw target. Draw skipped')
-		s.P.set(key, null)
+		P.set(key, null)
 		return null
 	}
 	const ds = t.dsf
@@ -4238,18 +4293,18 @@ const getPipeline = (s, t, persp, type, cull, ifmt, m3) => {
 	const topology = TOPO[type], strip = topology.endsWith('strip')
 	const cw = cull == 1
 	p = device.createRenderPipeline({
-		layout: s.g3 ? layout3(s, m3).layout : s.layout,
-		vertex: { module: s.mod, entryPoint: persp ? 'GL_vp' : 'GL_vm', buffers: [
+		layout: s.g3 ? layout3(s, m3).layout : s.v.layout,
+		vertex: { module: s.v.mod, entryPoint: persp ? 'GL_vp' : 'GL_vm', buffers: [
 			{ arrayStride: (matW*rows+A)*4, stepMode: 'instance', attributes: instAttrs },
 			{ arrayStride: vc*4, stepMode: 'vertex', attributes: vAttrs }
 		]},
 		// Encoded depth must be written by the shader, but only matters if depth is tested or written (otherwise keep early depth testing)
-		fragment: { module: s.mod, entryPoint: ds?.enc && m&1792 ? 'GL_fmE' : s.fd && !ds?.dep ? 'GL_fmN' : 'GL_fm', targets },
+		fragment: { module: s.v.mod, entryPoint: ds?.enc && m&1792 ? 'GL_fmE' : s.fd && !ds?.dep ? 'GL_fmN' : 'GL_fm', targets },
 		primitive: { topology, stripIndexFormat: strip && ifmt ? ifmt : undefined, cullMode: cull ? 'back' : 'none', frontFace: cw != t.flip ? 'cw' : 'ccw' },
 		depthStencil,
 		multisample: { count: sc, alphaToCoverageEnabled: sc > 1 && m < 0 }
 	})
-	s.P.set(key, p)
+	P.set(key, p)
 	return p
 }
 
@@ -4318,40 +4373,47 @@ const record = n => {
 	const pipe = getPipeline(s, t, persp, type, g._t>>4&3, ifmt, m3)
 	if(!pipe) return
 	if(i*4 > instBuf.size){
-		submitNow()
-		if(i*4 > instBuf.size){ kill(instBuf); instBuf = device.createBuffer({size: (i*4+65535&-65536)*2, usage: B_VERTEX|B_COPY_DST}) }
+		// Bigger buffer rather than a submit (see stage()): batches recorded so far read the current one, which gets their data now
+		if(bs > instLo) queue.writeBuffer(instBuf, instLo*4, iarr.buffer, instLo*4, (bs-instLo)*4)
+		instLo = bs
+		instBuf.u = gen; kill(instBuf)
+		instBuf = device.createBuffer({size: (i*4+65535&-65536)*2, usage: B_VERTEX|B_COPY_DST})
 	}
-	// Stage the viewport and uniforms. A submit (ring full) invalidates already staged data, so retry until none happens
+	// Stage the viewport and uniforms. A new ring buffer invalidates already staged data, so retry until none happens
 	for(;;){
-		const g0 = gen
+		const e0 = ring.e
 		if(!stageVp(t)) return
-		if(s.un && (s.ud || s.ug !== gen)){ s.uo = stage(s.ubb, s.un*16); s.ug = gen; s.ud = false }
-		if(g0 === gen) break
+		if(s.un && (s.ud || s.ug !== ring.e)){ s.uo = stage(s.ubb, s.un*16); s.ug = ring.e; s.ud = false }
+		if(e0 === ring.e) break
 	}
 	if(passT !== t && !beginPass(t, null)) return
 	if(!pVp) pass.setViewport(vpRect[0], vpRect[1], vpRect[2], vpRect[3], 0, 1), pVp = true
 	if(pPipe !== pipe) pass.setPipeline(pPipe = pipe)
 	// Bind groups 1 and 2 have shader-specific layouts
-	if(pSh !== s) pSh = s, pBg1 = null, pBg2 = -1, pBg3 = null
-	if(pBg0 !== vpOff) pass.setBindGroup(0, getBg0(), [pBg0 = vpOff])
-	const bg1 = getBg1(s.tl)
+	// Bind groups stay set across shaders: a bind group's layout is that of the same index in every shader that gets it
+	if(pSh !== s) pSh = s, pBg3 = null
+	const bg0 = getBg0()
+	if(pBg0 !== vpOff || pBg0b !== bg0) pass.setBindGroup(0, pBg0b = bg0, [pBg0 = vpOff])
+	const bg1 = getBg1(s.v.tl)
 	if(pBg1 !== bg1) pass.setBindGroup(1, pBg1 = bg1)
 	if(s.un){
-		if(s.bg2v !== ring.v) s.bg2v = ring.v, s.bg2 = device.createBindGroup({layout: s.ubgl, entries: [{binding: 0, resource: {buffer: ring.buf, size: s.un*16}}]})
-		if(pBg2 !== s.uo) pass.setBindGroup(2, s.bg2, [pBg2 = s.uo])
-	}else if(pBg2 !== -2) pass.setBindGroup(2, emptyBg), pBg2 = -2
+		const bg2 = getBg2(s.un)
+		if(pBg2 !== s.uo || pBg2b !== bg2) pass.setBindGroup(2, pBg2b = bg2, [pBg2 = s.uo])
+	}else if(pBg2b !== emptyBg) pass.setBindGroup(2, pBg2b = emptyBg), pBg2 = -1
 	if(s.g3){
 		const bg3 = getBg3(s, m3)
 		if(pBg3 !== bg3) pass.setBindGroup(3, pBg3 = bg3)
 	}
-	pass.setVertexBuffer(0, instBuf, bs*4)
+	// The batch starts at int bs: firstInstance from the binding's offset, if a whole number of instances (shCount ints) away
+	if(pVb0 !== instBuf || (bs-pVb0Base) % shCount) pass.setVertexBuffer(0, pVb0 = instBuf, (pVb0Base = bs)*4)
+	const fi = (bs-pVb0Base)/shCount
 	if(pVb1 !== gt.vb) pass.setVertexBuffer(1, pVb1 = gt.vb)
 	gt.vb.u = gen
 	if(ib){
 		ib.u = gen
 		if(pIb !== ib) pass.setIndexBuffer(pIb = ib, ifmt)
-		pass.drawIndexed(len, n, start, 0, 0)
-	}else pass.draw(len, n, start, 0)
+		pass.drawIndexed(len, n, start, 0, fi)
+	}else pass.draw(len, n, start, fi)
 }
 // Record the current batch, if any. k0..k2: texture slots to keep reserved (see auto())
 function draw(k0 = 0, k1 = 0, k2 = 0){
@@ -4364,13 +4426,15 @@ function draw(k0 = 0, k1 = 0, k2 = 0){
 	U[0] = R[0]|k0; U[1] = R[1]|k1; U[2] = R[2]|k2
 }
 const fl = () => { if(i > bs) draw() }
+// Draw with shader s, sz ints per instance and geometry g: called by the code that Shader() generates when one changes. Stores to
+// these variables are done here rather than there: in that code, a store to a variable declared outside eval() is slow in V8
+const useShader = (s, sz, g) => { fl(); if(sh !== s) switchTo(s); shCount = sz; shp = g }
 const switchTo = s => {
 	sh = s
-	const c = s.tl.caps
+	const c = s.v.tl.caps
 	cap[0] = c[0]; cap[1] = c[1]; cap[2] = c[2]
 	base[0] = 0; base[1] = c[0]; base[2] = c[0]+c[1]
 	U[0] = U[1] = U[2] = R[0] = R[1] = R[2] = 0
-	bgDirty = true
 	s.B()
 }
 
@@ -4405,7 +4469,7 @@ ${outs ? `struct O{${outs}}
 	for(;;){ const g0 = gen; off = stage(new Uint8Array(cb.buffer), 16); if(g0 === gen) break }
 	if(passT !== t && !beginPass(t, null)) return
 	if(p.bgv !== ring.v) p.bgv = ring.v, p.bg = device.createBindGroup({layout: clearBgl, entries: [{binding: 0, resource: {buffer: ring.buf, size: 16}}]})
-	pass.setPipeline(p); pPipe = pSh = null; pBg0 = -1; pBg1 = pBg3 = null; pBg2 = -1
+	pass.setPipeline(p); pPipe = pSh = null; pBg0 = pBg2 = -1; pBg0b = pBg1 = pBg2b = pBg3 = null
 	pass.setBindGroup(0, p.bg, [off])
 	pass.setViewport(0, 0, t.w, t.h, 0, 1); pVp = false
 	pass.draw(3)
@@ -4977,8 +5041,9 @@ $.Geometry3D.XZ_FACE = geo3.sub(7, 4, 21)
 const NT = min(DL.maxSampledTexturesPerShaderStage, 32), NS = min(DL.maxSamplersPerShaderStage, 32)
 const maxIS = DL.maxInterStageShaderVariables ?? (DL.maxInterStageShaderComponents ?? 60)>>2
 // Dynamic texture access: a texture is an i32 (slot | layer<<8 | wrap mode<<24), dispatched with a switch
-const texFns = (nF, nD, nI) => {
-	if(!(nF+nD+nI)) return ''
+// wf/wi: the shader has float/integer textures, so their helpers must exist even in a variant with no slot of those classes
+const texFns = (nF, nD, nI, wf = false, wi = false) => {
+	if(!(nF+nD+nI+wf+wi)) return ''
 	let s = ''
 	const sw = (cases, def) => `switch(u&255){${cases}default:{}}return ${def};`
 	for(let k = 0; k < nF; k++) s += `@group(1)@binding(${k}) var GL_f${k}: texture_2d_array<f32>;@group(1)@binding(${32+k}) var GL_s${k}: sampler;\n`
@@ -5009,11 +5074,11 @@ fn GL_lc(d: vec2u, L: u32, u: i32, p: vec3f) -> vec3i { let s = vec2i(d); let c 
 		up += `case ${j}:{return textureLoad(${T},p.xy,p.z,l);}`
 		sz += `case ${j}:${size(T)}`
 	}
-	if(nF+nD) s += `fn fGetColor(u: i32, p: vec3f) -> vec4f {${sw(fc, 'vec4f(0.)')}}
+	if(nF+nD || wf) s += `fn fGetColor(u: i32, p: vec3f) -> vec4f {${sw(fc, 'vec4f(0.)')}}
 fn fGetPixel(u: i32, p: vec3i, l: i32) -> vec4f {${sw(fp, 'vec4f(0.)')}}
 fn dGetValue(u: i32, p: vec3f) -> f32 { return 1e-19/fGetColor(u, p).x; }
 fn dGetPixel(u: i32, p: vec3i, l: i32) -> f32 { return 1e-19/fGetPixel(u, p, l).x; }\n`
-	if(nI) s += `fn uGetColor(u: i32, p: vec3f) -> vec4u {${sw(uc, 'vec4u(0u)')}}
+	if(nI || wi) s += `fn uGetColor(u: i32, p: vec3f) -> vec4u {${sw(uc, 'vec4u(0u)')}}
 fn uGetPixel(u: i32, p: vec3i, l: i32) -> vec4u {${sw(up, 'vec4u(0u)')}}
 fn iGetColor(u: i32, p: vec3f) -> vec4i { return bitcast<vec4i>(uGetColor(u, p)); }
 fn iGetPixel(u: i32, p: vec3i, l: i32) -> vec4i { return bitcast<vec4i>(uGetPixel(u, p, l)); }\n`
@@ -5065,6 +5130,61 @@ const flipDy = c => {
 	return c
 }
 const glslError = e => 'GLSL Error: ' + (e?.message ?? e)
+/* Shader variants. Each variant of a shader splits the texture slots (see auto()) between the 3 classes differently, and has
+ * its own WGSL module, pipeline layout and pipelines. A shader starts with one variant. When a draw can't get a slot for a
+ * texture even after a flush (all slots of its class are used by this draw), starve() moves the shader to a variant that fits
+ * the slots this draw uses plus that one. Variants are made the first time they are needed, at most MAX_VARIANTS per shader */
+const MAX_VARIANTS = 3
+const variant = (s, caps) => {
+	const key = caps+''
+	let v = s.V.get(key)
+	if(v) return v
+	const tl = getTexLayout(caps[0], caps[1], caps[2]), code = s.mkCode(texFns(caps[0], caps[1], caps[2], s.fc > 0, s.ic > 0))
+	v = {caps, tl, code, P: new Map(), pc: [], L3: new Map(), layout: device.createPipelineLayout({bindGroupLayouts: [bgl0, tl.L, s.ubgl]}), mod: device.createShaderModule({code})}
+	v.mod.getCompilationInfo?.().then(info => {
+		const e = info.messages.filter(m => m.type == 'error')
+		if(e.length) console.error('WGSL Error:\n' + e.map(m => `${m.lineNum}:${m.linePos}: ${m.message}`).join('\n') + '\n\n' + code.split('\n').map((l, i) => (i+1) + '\t' + l).join('\n'))
+	})
+	s.V.set(key, v)
+	return v
+}
+// Slots per class [F, D, I] for a demand d (the least slots of each class): D and I are rounded up to a multiple of 4 (so that
+// close demands share a variant), the rest goes to the classes the shader declares (intFrac of it to float), a quarter of
+// the float slots being unfilterable. Filterable slots need a sampler each: past the limit they become unfilterable. null if
+// it cannot fit
+const capsFor = (s, d) => {
+	const n = s.nT, r4 = x => x && min(x+3&-4, n)
+	if(d[0] > s.nS) return null
+	let f = d[0], u = r4(d[1]), i = r4(d[2])
+	if(f+u+i > n) u = d[1], i = d[2]
+	if(f+u+i > n) return null
+	const rest = n-f-u-i, a = !s.fc ? 0 : !s.ic ? rest : round(s.intFrac*rest)
+	i += rest-a
+	const fl = f+u+a
+	u = min(max(u, fl >= 2 ? max(1, fl>>2) : 0), fl-f)
+	f = fl-u
+	if(f > s.nS) u += f-s.nS, f = s.nS
+	return [f, u, i]
+}
+const popcnt = x => { let n = 0; for(; x; x &= x-1) n++; return n }
+let starveWarned = false
+// Texture t found no slot in this draw: switch the current shader s to a variant that fits it (see variant()), after which
+// the draw allocates its slots again. false if there is none, and t is not drawn
+const starve = (s, t) => {
+	const d = [popcnt(U[0]|R[0]), popcnt(U[1]|R[1]), popcnt(U[2]|R[2])]
+	d[t.f.c]++
+	let v = null
+	for(const w of s.V.values()) if(w.caps[0] >= d[0] && w.caps[1] >= d[1] && w.caps[2] >= d[2]){ v = w; break }
+	if(!v && s.V.size < MAX_VARIANTS){ const caps = capsFor(s, d); if(caps) v = variant(s, caps) }
+	if(!v){
+		if(!starveWarned) starveWarned = true, console.warn('Gamma (WebGPU): a draw uses more textures of one kind than its shader can bind: some are not drawn (see WEBGPU_BROKEN.md)')
+		return false
+	}
+	fl()
+	s.v = v
+	switchTo(s)
+	return true
+}
 $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefaults, outputs=4, vertex = $.Geometry2D.Vertex.DEFAULT, intFrac=0.5}={}) => {
 	// A string is GLSL. {glsl, wgsl}: WGSL is used if there is any
 	let glsl = null
@@ -5085,7 +5205,7 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	const three = vertex.three, matW = 3+three
 	const defs = {__proto__: null}, late = [], fdecl = []
 	let fc = 0, ic = 0, attrs = 0, id = 0
-	const fnParams = [], fnBody = [''], texCheck = []
+	const fnParams = [], fnBody = [''], texCheck = [], tvars = []
 	for(const t of params){
 		let sz = (t&3)+1
 		if((t&15)>=12){ if((t&15)>13) ic++; else fc++ }
@@ -5094,7 +5214,8 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 		const A = t>13?'iarr[j+':'arr[j+', off = attrs, n = id
 		if(t>=12&&t<16){
 			const int = t>13
-			texCheck.push(`let t${n}=-1;if(a${n}.t){if((t${n}=auto(a${n}.t,${int}))==-1){draw(U[0]^b0,U[1]^b1,U[2]^b2);t${n}=auto(a${n}.t,${int})}if(t${n}>=0)t${n}|=a${n}.l<<8}else t${n}=-1`)
+			texCheck.push(`t${n}=-1;if(a${n}.t){if((t${n}=auto(a${n}.t,${int}))==-1){draw(W[0],W[1],W[2]);if((t${n}=auto(a${n}.t,${int}))==-1&&starve(s,a${n}.t))continue L}if(t${n}>=0)t${n}|=a${n}.l<<8}`)
+				tvars.push('t'+n)
 			fnBody.push(`iarr[j+${off}]=t${n};if(t${n}>=0)arr[j+${off+1}]=a${n}.x,arr[j+${off+2}]=a${n}.y,arr[j+${off+3}]=a${n}.w,arr[j+${off+4}]=a${n}.h;else ${A}${off+1}]=a${n}.x,${A}${off+2}]=a${n}.y,${A}${off+3}]=a${n}.z,${A}${off+4}]=a${n}.w`)
 			late.push(N => fdecl.push(colorFn('param'+n, t, `bitcast<i32>(${comp('GL_I.a', off, N)})`, comps('GL_I.a', off+1, 4, N, 'vec4u'))))
 			// As in the WebGL2 backend, ICOLOR params give a uvec4
@@ -5103,7 +5224,8 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 			sz = 5
 		}else if(t>=28&&t<32){
 			const int = t>29
-			texCheck.push(`let t${n}=a${n}?.t?auto(a${n}.t,${int}):-2;if(t${n}==-1){draw(U[0]^b0,U[1]^b1,U[2]^b2);t${n}=auto(a${n}.t,${int})}`)
+			texCheck.push(`t${n}=a${n}?.t?auto(a${n}.t,${int}):-2;if(t${n}==-1){draw(W[0],W[1],W[2]);if((t${n}=auto(a${n}.t,${int}))==-1&&starve(s,a${n}.t))continue L}`)
+				tvars.push('t'+n)
 			fnBody.push(`iarr[j+${off}]=t${n}`)
 			late.push(N => defs['param'+n] = `bitcast<i32>(${comp('GL_I.a', off, N)})`)
 			gdecl.push(`int param${n};`)
@@ -5163,17 +5285,9 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	if(3+nA+nV > DL.maxVertexAttributes || vertex.nl+vertex.nf+nA > maxIS) throw 'Too many shader parameters'
 	Object.freeze(_defaults)
 	Object.freeze(_uDefaults)
-	// Texture slots per class (see auto())
-	// Sampler uniforms (GLSL) count against the same limits
-	let nF = 0, nD = 0, nI = 0
+	// Texture slots per class: see variant(). Sampler uniforms (GLSL) count against the same limits
 	const nT = NT-t3.length, nS = NS-t3.filter(u => !u.int).length
-	if(fc+ic){
-		if(fc+ic > nT) throw 'Too many textures/colors for this device'
-		const nf = fc ? ic ? min(max(fc+round(intFrac*(nT-fc-ic)), fc), nT-ic) : nT : 0
-		nI = ic ? nT-nf : 0
-		if(nf) nD = nf >= 2 ? max(1, nf>>2) : 0, nF = min(nf-nD, nS)
-	}
-	const tl = getTexLayout(nF, nD, nI)
+	if(fc+ic > nT) throw 'Too many textures/colors for this device'
 
 	// Vertex stage
 	let vi = `@location(0) m0: vec${matW}f, @location(1) m1: vec${matW}f`, vo = '@builtin(position) GL_p: vec4f, @location(0) v0: vec4f', copy = '', vbody = ''
@@ -5220,17 +5334,19 @@ var<private> GL_I: GL_VO;
 ${otypes.map((u, k) => `var<private> color${k}: vec4${u?'u':'f'};`).join('')}
 ${usesDepth ? 'var<private> GL_D: f32;\nfn setDepth(f: f32){ GL_D = 1e-19/f; }' : ''}${ff ? '\nvar<private> GL_FF: bool;' : ''}
 ${un ? `struct GL_UB{u: array<vec4u, ${un}>}\n@group(2)@binding(0) var<uniform> GL_U: GL_UB;` : ''}
-${WGSL_DEPTH}${texFns(nF, nD, nI)}${fdecl.join('')}`
+${WGSL_DEPTH}`
+	// Every name that texFns() can declare, for glerse to keep clear of
+	const allTex = texFns(nT, nT, nT, true, true)
 	let user, mainFn = 'main', g3 = null
 	if(glsl === null) user = preprocess(src, defs)
 	else{
 		glerse ??= loadGlerse()
 		otypes.forEach((u, k) => { gdecl.push(`${u?'u':''}vec4 color${k};`); gvars['color'+k] = 'color'+k })
 		gdecl.push(`${three ? 'vec3' : 'vec2'} pos;float depth;void setDepth(float);`)
-		if(nF+nD) gdecl.push('vec4 fGetColor(int,vec3);vec4 fGetPixel(int,ivec3,int);float dGetValue(int,vec3);float dGetPixel(int,ivec3,int);')
-		if(nI) gdecl.push('uvec4 uGetColor(int,vec3);uvec4 uGetPixel(int,ivec3,int);ivec4 iGetColor(int,vec3);ivec4 iGetPixel(int,ivec3,int);')
+		if(fc) gdecl.push('vec4 fGetColor(int,vec3);vec4 fGetPixel(int,ivec3,int);float dGetValue(int,vec3);float dGetPixel(int,ivec3,int);')
+		if(ic) gdecl.push('uvec4 uGetColor(int,vec3);uvec4 uGetPixel(int,ivec3,int);ivec4 iGetColor(int,vec3);ivec4 iGetPixel(int,ivec3,int);')
 		// textureSize() of a slot, as in the WebGL2 backend
-		if(nF+nD+nI) gdecl.push('ivec3 textureSize(int,int);'), gfns['textureSize(int, int)'] = 'getSize'
+		if(fc+ic) gdecl.push('ivec3 textureSize(int,int);'), gfns['textureSize(int, int)'] = 'getSize'
 		for(const k in defs) if(/^(v?param|uni)\d+$/.test(k)) gvars[k] = defs[k]
 		Object.assign(gvars, {pos: defs.pos, depth: defs.depth, gl_FragDepth: 'GL_D', gl_FrontFacing: 'GL_FF', gl_PointCoord: 'vec2f(.5)',
 			// gl_FragCoord counts from the bottom of the target
@@ -5238,7 +5354,8 @@ ${WGSL_DEPTH}${texFns(nF, nD, nI)}${fdecl.join('')}`
 		let ir, r
 		try{ ir = glerse.parse(ghead + '\n' + glsl, glerse.define(gdecl.join('\n') + '\n' + GLSL_SAMPLER_FNS, glerse.builtins.es300Fragment)) }
 		catch(e){ throw glslError(e).replace(/ at (\d+):(\d+)$/, (_, l, c) => ` at ${l-1}:${c}`) }
-		try{ r = glerse.toWGSL(ir, {group: 3, flipY: true, prelude, functions: gfns, variables: gvars}) }
+		const gp = prelude + allTex + fdecl.join('')
+		try{ r = glerse.toWGSL(ir, {group: 3, flipY: true, prelude: gp, functions: gfns, variables: gvars}) }
 		catch(e){ throw glslError(e) }
 		if(r.buffers.length) throw 'GLSL Error: uniforms are declared with the uniforms option of Shader()'
 		if(!(mainFn = r.names['main()'])) throw 'GLSL Error: no main()'
@@ -5248,7 +5365,7 @@ ${WGSL_DEPTH}${texFns(nF, nD, nI)}${fdecl.join('')}`
 			if(j < 0) throw 'GLSL Error: textures are declared with the uniforms option of Shader() (TEXTURE, ITEXTURE, ...)'
 			return {j, b: x.binding, sb: x.samplerBinding, int: x.sampleType != 'float'}
 		})
-		const pt = prelude.trim()
+		const pt = gp.trim()
 		user = flipDy(r.code.slice(r.code.indexOf(pt) + pt.length))
 	}
 	// Entry points. GL_fm: the shader. GL_fmN: the same without frag_depth, for targets without depth (WebGPU requires a depth
@@ -5259,31 +5376,28 @@ ${WGSL_DEPTH}${texFns(nF, nD, nI)}${fdecl.join('')}`
 	const entry = (name, fields, d) => fields ? `struct ${name}_O{${fields}}
 @fragment fn ${name}(GL_in: GL_VO${fin}) -> ${name}_O{ ${fbegin} var GL_o: ${name}_O;${otypes.map((_, k) => `GL_o.c${k}=color${k};`).join('')}${d ? `GL_o.d=${d};` : ''} return GL_o; }\n`
 		: `@fragment fn ${name}(GL_in: GL_VO${fin}){ ${fbegin} }\n`
-	const code = `diagnostic(off, derivative_uniformity);
-${prelude}
+	// The code of a variant, tex being its texFns()
+	const code = tex => `diagnostic(off, derivative_uniformity);
+${prelude}${tex}${fdecl.join('')}
 ${user}
 ${entry('GL_fm', usesDepth ? fo+fd : fo, usesDepth && 'GL_D')}${usesDepth ? entry('GL_fmN', fo, '') : ''}${entry('GL_fmE', fo+fd, `GL_enc(${usesDepth ? 'GL_D' : 'GL_in.GL_p.z'})`)}`
 	const ub = new ArrayBuffer(max(16, un*16))
-	fnBody[0] = `sz+=${attrs};if(lastd!==this){this._setv();const _shp=this._shp;if(sh!==s||sz!==shCount||shp!==_shp){fl();if(sh!==s)switchTo(s);shCount=sz;shp=_shp}}const b0=U[0],b1=U[1],b2=U[2];`+texCheck.join(';')+`;const k=grow(sz),j=k+sz-${attrs}`
+	fnBody[0] = `sz+=${attrs};if(lastd!==this){this._setv();const _shp=this._shp;if(sh!==s||sz!==shCount||shp!==_shp)useShader(s,sz,_shp)}`+(texCheck.length ? `let ${tvars};L:for(;;){W[0]=W[1]=W[2]=0;${texCheck.join(';')};break}` : '')+`const k=grow(sz),j=k+sz-${attrs}`
 	fnBody.push('return k')
 	const s = eval(`let __${states.join('')};const Fv=new Float32Array(ub),I=new Int32Array(ub),Uv=new Uint32Array(ub);const B=function(){${bindBody.join(';')};${bindBody.length?'s.ud=true;':''}R[0]=U[0];R[1]=U[1];R[2]=U[2]},s=function(sz,{${fnParams}}){${fnBody.join(';')}};s.uniforms=(function(${uniFnParams}){if(sh===s)fl();${uniFnBody.join(';')};s.ud=true;if(sh===s){U[0]=U[1]=U[2]=0;B()}});s.B=B;s`)
-	s.src = code
 	s.vertex = vertex
 	s.three = three
 	s.outputs = outputs.length
 	s.otypes = otypes
 	s.attrs = attrs
-	s.un = un; s.ubb = new Uint8Array(ub); s.ud = true; s.ug = 0; s.uo = 0; s.bg2 = null; s.bg2v = -1
-	s.tl = tl
-	s.P = new Map()
-	s.ubgl = un ? device.createBindGroupLayout({entries: [{binding: 0, visibility: S_VERTEX|S_FRAGMENT, buffer: {type: 'uniform', hasDynamicOffset: true, minBindingSize: un*16}}]}) : emptyBgl
-	s.layout = device.createPipelineLayout({bindGroupLayouts: [bgl0, tl.L, s.ubgl]})
-	s.g3 = g3?.length ? g3 : null; s.T3 = T3; s.L3 = new Map(); s.fd = usesDepth
-	s.mod = device.createShaderModule({code})
-	s.mod.getCompilationInfo?.().then(info => {
-		const e = info.messages.filter(m => m.type == 'error')
-		if(e.length) console.error('WGSL Error:\n' + e.map(m => `${m.lineNum}:${m.linePos}: ${m.message}`).join('\n') + '\n\n' + code.split('\n').map((l, i) => (i+1) + '\t' + l).join('\n'))
-	})
+	s.un = un; s.ubb = new Uint8Array(ub); s.ud = true; s.ug = -1; s.uo = 0
+	s.mkCode = code; s.fc = fc; s.ic = ic; s.nT = nT; s.nS = nS; s.intFrac = intFrac
+	s.ubgl = un ? getUbgl(un) : emptyBgl
+	s.g3 = g3?.length ? g3 : null; s.T3 = T3; s.fd = usesDepth
+	// The first variant: one slot per declared texture/color, the rest split as intFrac says
+	s.V = new Map()
+	s.v = variant(s, capsFor(s, [fc, 0, ic]))
+	s.src = s.v.code
 	return s
 }
 $.Shader.UINT = $.Shader({wgsl: `fn main(){ color = param0; }`}, { params: $.UVEC4, outputs: $.UINT })
@@ -5374,4 +5488,4 @@ return $}
 Object.assign($.Gamma, {
 	bitmapOpts: imageBitmapOpts,
 	STENCIL: 1, ALPHA_CHANNEL: 2, AUTO_CLEAR_BUFFER: 8, MSAA: 16
-})}
+})})()
