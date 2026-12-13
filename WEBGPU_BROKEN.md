@@ -1,0 +1,29 @@
+# WebGPU backend: what's broken
+
+`src/webgpu.js` is an **experimental** WebGPU backend that replaces `src/gamma.js`. This file lists where it doesn't behave as `docs/gamma-global.d.ts` specifies. Anything that is emulated and behaves the same isn't listed.
+
+Status: tested only against a mocked GPUDevice in Node. The generated WGSL, including GLSL translations, has not been compiled by a real implementation.
+
+## Shaders
+
+- **Errors in WGSL are not thrown by `Shader()`.** WebGPU compiles asynchronously, so errors in given WGSL, or in a translation of GLSL, are logged to the console, and draws with that shader do nothing. GLSL errors that glerse detects are thrown.
+- **GLSL can't declare its own `uniform`s.** `Shader()` throws. Only the `uniforms` option works.
+- **Integer textures read through TEXTURE uniforms** (`usampler2DArray`) ignore the texture's wrap mode (always clamp-to-edge) and read level 0 unless the call gives a level.
+
+## Formats
+
+- **`DEPTH32F_STENCIL` without the `depth32float-stencil8` feature** falls back to a 24-bit encoding of depth:
+  - Depth precision is about 5 significant digits (relative error ≤ 2^-18).
+  - **Read through a TEXTURE uniform in GLSL, these textures give encoded values, not depth.** TEXTURE params, `fGetColor(int, …)` and `readData()` decode them.
+
+## Sampling
+
+- **Integer, depth and unfilterable 32F textures sampled through slots** (COLOR params, `fGetColor`/`uGetColor`/`dGetValue` with a TEXTURE param) always read mip level 0, without anisotropy. Texel reads (`fGetPixel`, …) take any level.
+- **Fewer textures per draw.** Each shader's slots (`maxSampledTexturesPerShaderStage`, usually 16) are split between filterable-float, unfilterable-float and integer textures. TEXTURE uniforms in GLSL take slots away too. A single draw can therefore use fewer than 16 textures of one kind.
+- **A texture can't be sampled in a pass that draws to it, even a different layer or mip of it.** An empty texture is sampled instead. WebGL allows sampling a layer or mip that isn't being drawn to.
+
+## Draw targets
+
+- **All targets of a Drawable must have the same size and sample count**, including the depth/stencil one. Otherwise draws are skipped with a warning.
+- **Color targets are limited by `maxColorAttachmentBytesPerSample`** (32 bytes by default). For example, 3 × `RGBA32F` fails even when `MAX_TARGETS` allows it.
+- **`Texture.paste(surface)` doesn't copy stencil** from multisampled or partial pastes of `DEPTH32F_STENCIL` surfaces. Multisampled or partial `STENCIL` surfaces can't be pasted at all.

@@ -6,7 +6,7 @@ const src = loader(import.meta)
 
 const bg = await Texture.from(src`./mountains.jpeg`)
 
-Shader.AA_CIRCLE ??= Shader(`
+Shader.AA_CIRCLE ??= Shader({glsl: `
 void main(){
 	float dist = 0.5 - length(pos - 0.5);
 
@@ -15,7 +15,13 @@ void main(){
 
 	color = param0(pos) * alpha;
 }
-`, {params: COLOR})
+`, wgsl: `
+fn main(){
+	let dist = 0.5 - length(pos - 0.5);
+	let alpha = clamp(dist/fwidth(dist) + 0.5, 0.0, 1.0);
+	color = param0(pos) * alpha;
+}
+`}, {params: COLOR})
 
 const ubuntu = await Font.chlumsky('fonts/ubuntu/')
 

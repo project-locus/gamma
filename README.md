@@ -18,9 +18,10 @@ Gamma has two primary goals to set itself apart from existing graphics/multimedi
 ```html
 <canvas id="canvas"></canvas>
 <script type="module">
+	// WebGL2. For the experimental WebGPU backend, use monolith-webgpu.min.js instead
 	import "path/to/gamma/min/monolith.min.js"
 	// Load and import Gamma globally
-	Gamma(document.getElementById('canvas'), globalThis)
+	await Gamma(document.getElementById('canvas'), globalThis)
 	// Load Gamma extensions
 	Gamma.font(globalThis)
 

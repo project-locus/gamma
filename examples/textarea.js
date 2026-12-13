@@ -53,11 +53,16 @@ input.maxWidth = 20
 input.allowTabs = true
 
 
-Shader.AA_CIRCLE = Shader(`
+Shader.AA_CIRCLE = Shader({glsl: `
 void main(){
 	float dist = 0.5 - length(pos - 0.5), alpha = clamp(dist/fwidth(dist) + 0.5, 0.0, 1.0);
 	color = param0(pos) * alpha;
-}`, {params: COLOR, defaults: vec4.one})
+}`, wgsl: `
+fn main(){
+	let dist = 0.5 - length(pos - 0.5);
+	let alpha = clamp(dist/fwidth(dist) + 0.5, 0.0, 1.0);
+	color = param0(pos) * alpha;
+}`}, {params: COLOR, defaults: vec4.one})
 
 const gammaIcon = Texture.from('/gamma.png')
 

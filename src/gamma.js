@@ -36,11 +36,22 @@ if(!('sin' in $)){
 	Object.defineProperties($, props)
 }
 const imageBitmapOpts = {imageOrientation: 'flipY', premultiplyAlpha: 'premultiply'}
-const resolveData = (val, cb, err) => typeof val == 'string' ?
+const _resolveData = (val, cb, err) => typeof val == 'string' ?
 	fetch(val).then(a => a.blob()).then(val => createImageBitmap(val, imageBitmapOpts)).then(cb, err)
 	: val instanceof Blob ?
 		createImageBitmap(val, imageBitmapOpts).then(cb, err)
 		: cb(val)
+const resolveData = (val, cb, err, to0 = true) => {
+	if(!Array.isArray(val)) return _resolveData(val, cb, err)
+	if(!val.length) return to0 ? err('Zero-length image source') : cb([], 0, 0)
+	let r = [], w = 0, h = 0, loaded = 0, tot = val.length
+	for(let i = 0; i < tot; i++) r.push(null), _resolveData(val[i], v => {
+		if(!loaded) w = v.width, h = v.height
+		else if(w != v.width || h != v.height) return err('Failed to load image: all layers must be the same size')
+		r[i] = v
+		if(++loaded == tot) cb(r, w, h)
+	}, err)
+}
 
 // Linear algebra time!
 // Some info:
@@ -887,10 +898,10 @@ $.Transform3D = t3D, $.Transform3D.to2D = t3t2D
 // iPadOS and "request desktop website" report a Mac user agent, but no Mac has a touch screen
 const slowFreshTargets = navigator.maxTouchPoints>1 && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
 
-$.Gamma = (can = document.createElement('canvas'), $ = {}, flags = 15) => {
+$.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
 $.flags = flags
 /** @type WebGL2RenderingContext */
-const gl = $.gl = ($.canvas = can).getContext('webgl2', {preserveDrawingBuffer: !(flags&8), antialias: flags&16, depth: false, premultipliedAlpha: flags&4, stencil: flags&1, alpha: flags&2})
+const gl = $.gl = ($.canvas = can).getContext('webgl2', {preserveDrawingBuffer: !(flags&8), antialias: flags&16, depth: false, premultipliedAlpha: true, stencil: flags&1, alpha: flags&2})
 gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
 gl.stencilMask(1)
 gl.clearStencil(0)
@@ -1103,14 +1114,31 @@ class Tex{
 		else r(this)
 	}
 	static load(t){
-		let src = t.src, loaded = 0
+		let src = t.src
 		t.src = []
-		let w = 0, h = 0
 		t._tex = gl.createTexture()
-		const reject = () => {
-			loaded = -1
+		resolveData(src, (data, w = data.width, h = data.height) => {
+			if(!t.src) return
+			if(!Array.isArray(data)) data = [data]
 			Tex.setOptions(t)
-			gl.texStorage3D(gl.TEXTURE_2D_ARRAY, t.m = 1, t.f[0], t.w = w = 1, t.h = h = 1, t.d)
+			gl.texStorage3D(gl.TEXTURE_2D_ARRAY, t.m = min(t.m, floor(log2(max(w, h)))+1), t.f[0], t.w = w, t.h = h, t.d)
+			if(!premultAlpha){
+				gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
+				gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1)
+				premultAlpha = true
+			}
+			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
+			for(let l = 0; l < data.length; l++)
+				gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, w, h, 1, t.f[1], t.f[2], data[l])
+			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, unpackBuffer)
+			if(t.m>1) gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
+			if(t.i<0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
+			const cbs = t.src; t.src = null
+			for(let i = 0; i < cbs.length; i += 3) cbs[i](cbs[i+2])
+		}, () => {
+			if(!t.src) return
+			Tex.setOptions(t)
+			gl.texStorage3D(gl.TEXTURE_2D_ARRAY, t.m = 1, t.f[0], t.w = 1, t.h = 1, t.d)
 			if(!premultAlpha){
 				gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
 				gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1)
@@ -1120,29 +1148,7 @@ class Tex{
 			if(t.i<0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
 			const cbs = t.src; t.src = null
 			for(let i = 1; i < cbs.length; i+=3) cbs[i]?.(cbs[i+1])
-		}
-		for(let i = 0; i < src.length; i++) resolveData(src[i], data => {
-			if(!loaded) w = data.width, h = data.height
-			else if(w != data.width || h != data.height)
-				return reject('Failed to load image: all layers must be the same size')
-			src[i] = data
-			if(++loaded < src.length) return
-			Tex.setOptions(t)
-			gl.texStorage3D(gl.TEXTURE_2D_ARRAY, t.m = min(t.m, floor(log2(max(w, h)))+1), t.f[0], t.w = w, t.h = h, t.d)
-			if(!premultAlpha){
-				gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
-				gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1)
-				premultAlpha = true
-			}
-			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
-			for(let l = 0; l < loaded; l++)
-				gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, w, h, 1, t.f[1], t.f[2], src[l])
-			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, unpackBuffer)
-			if(t.m>1) gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
-			if(t.i<0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
-			const cbs = t.src; t.src = null
-			for(let i = 0; i < cbs.length; i += 3) cbs[i](cbs[i+2])
-		}, reject)
+		})
 	}
 	paste(tex, x=0, y=0, l=0, dstMip=0, srcX=0, srcY=0, srcL=0, srcW=0, srcH=0, srcD=0, srcMip=0){
 		const {t} = this
@@ -1162,7 +1168,8 @@ class Tex{
 			gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, fmt&65535, gl.RENDERBUFFER, null), gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, fmt2&65535, gl.RENDERBUFFER, null)
 			return this
 		}
-		if(!(tex instanceof Tex)) return resolveData(tex, i => {
+		if(!(tex instanceof Tex)) return new Promise((r,c) => resolveData(tex, (img, w = img.width, h = img.height) => {
+			if(!Array.isArray(img)) img = [img]
 			Tex.fakeBind(t)
 			if(!premultAlpha){
 				gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
@@ -1170,12 +1177,13 @@ class Tex{
 				premultAlpha = true
 			}
 			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
-			gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, dstMip, x, y, l, i.width, i.height, 1, t.f[1], t.f[2], i)
+			for(let i = 0; i < img.length; i++)
+				gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, dstMip, x, y, l++, w, h, 1, t.f[1], t.f[2], img[i])
 			if(slowFreshTargets) t.o &= ~(4096<<dstMip)
 			gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, unpackBuffer)
 			if(t.i<0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
-			return this
-		})
+			r(this)
+		}, c, false))
 		const {t: t2} = tex
 		if((t2.f[3]||4230368)!=fmt||t2.src||t._tex==t2._tex)
 			return this
@@ -1298,6 +1306,10 @@ $.Drawable.MAX_TARGETS = gl.getParameter(gl.MAX_COLOR_ATTACHMENTS)
 $.Drawable.DRAW_16F = !!gl.getExtension('EXT_color_buffer_half_float')
 $.Drawable.DRAW_32F = !!gl.getExtension('EXT_color_buffer_float')
 $.Drawable.BLEND_32F = $.Drawable.DRAW_32F&&!!gl.getExtension('EXT_float_blend')
+// R11F_G11F_B10F is made renderable by EXT_color_buffer_float, RGB9_E5 by WEBGL_render_shared_exponent
+$.Drawable.DRAW_R11F_G11F_B10F = $.Drawable.DRAW_32F
+$.Drawable.BLEND_RGB9_E5 = $.Drawable.DRAW_RGB9_E5 = !!gl.getExtension('WEBGL_render_shared_exponent')
+
 let arr = new Float32Array(1024), iarr = new Int32Array(arr.buffer), i = 0
 $.Texture = (w = 0, h = 0, d = 1, o = 0, f = $.Formats.RGBA, mips = 0) => {
 	mips = min((mips>>>0)||1, floor(log2(max(w, h)))+1)
@@ -1375,10 +1387,14 @@ $.Texture.Surface = (w=0, h=0, msaa=0, f=$.Formats.RGBA)=>{
 	msaa>1?gl.renderbufferStorageMultisample(gl.RENDERBUFFER, msaa, f[0], w, h):gl.renderbufferStorage(gl.RENDERBUFFER, f[0], w, h)
 	return {_tex: rb, width: w, height: h, msaa: msaa>1?gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES):1, _msaa: msaa, format: f, f, delete: deleteRb, readData: readDataRb}
 }
-$.Texture.from = (src, o = 0, fmt = $.Formats.RGBA, mips = 0) => new Tex({
-	_tex: null, i: -1, o: o&4095, f:fmt, src: src ? Array.isArray(src) ? src : [src] : [],
-	w: 0, h: 0, d: src ? Array.isArray(src) ? src.length : 1 : 0, m: mips||1
-})
+$.Texture.from = (src, o = 0, fmt = $.Formats.RGBA, mips = 0) => {
+	if(!Array.isArray(src)) src = src==null ? [] : [src]
+	if(!src.length) throw 'Zero-length image source'
+	return new Tex({
+		_tex: null, i: -1, o: o&4095, f:fmt, src,
+		w: 0, h: 0, d: src.length, m: mips||1
+	})
+}
 
 const grow = ArrayBuffer.prototype.transfer ?
 	by=>{const j=i;if((i=j+by)>iarr.length){iarr=new Int32Array(iarr.buffer.transfer(i*8)),arr=new Float32Array(iarr.buffer)}return j}
@@ -1625,7 +1641,7 @@ const x = Object.getOwnPropertyDescriptors({
 	get identity(){ return this.t },
 	set mask(m){ this._mask=this._mask&-2048|m&2047; if(lastd == this) lastd = null },
 	get mask(){ return this._mask&2047 },
-	set blend(b){ this._mask=this._mask&2047|(b||1135889)<<11; if(lastd == this) lastd = null },
+	set blend(b){ this._mask=this._mask&2047|(b||158353)<<11; if(lastd == this) lastd = null },
 	get blend(){ return this._mask>>11 },
 	_setv(){
 		const {t, _mask: m} = this, s = t.s?.s|0
@@ -2108,8 +2124,8 @@ const y = Object.getOwnPropertyDescriptors({
 		gl.bindBuffer(gl.ARRAY_BUFFER, t.b)
 		gl.bufferData(gl.ARRAY_BUFFER, t.iarr.subarray(0, t.i), gl.STATIC_DRAW)
 		gl.bindBuffer(gl.ARRAY_BUFFER, buf)
-		t.arr = empty
-		t.iarr = iempty
+		t.arr = new Float32Array(8)
+		t.iarr = new Int32Array(t.arr.buffer)
 		t.i = 0
 		t._usize = this._l = order ? order.length : t._size
 		t._size = 0
@@ -2162,7 +2178,6 @@ const y = Object.getOwnPropertyDescriptors({
 		return t._size++
 	}
 })
-const empty = new Float32Array(), iempty = new Int32Array(empty.buffer)
 Object.defineProperties(Geo2D.prototype, y)
 Object.defineProperties(Geo2t3D.prototype, y)
 Object.defineProperties(Geo3t2D.prototype, y)
@@ -2193,6 +2208,11 @@ geo3.upload(new Uint8Array([4, 6, 0, 2, 3, 6, 7, 4, 5, 0, 1, 3, 5, 7]))
 $.Geometry3D.INSIDE_CUBE = geo3.sub(0, 14, 37)
 $.Geometry3D.XZ_FACE = geo3.sub(7, 4, 21)
 $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefaults, outputs=4, vertex = $.Geometry2D.Vertex.DEFAULT, intFrac=0.5}={}) => {
+	// {glsl, wgsl}: source for each backend
+	if(src && typeof src == 'object'){
+		if(typeof src.glsl != 'string') throw 'The WebGL2 backend requires GLSL shader source (Shader({glsl: ...}, ...))'
+		src = src.glsl
+	}
 	params = typeof params=='number' ? [params] : params || []
 	uniforms = typeof uniforms=='number' ? [uniforms] : uniforms || []
 	_defaults = _defaults !== undefined ? Array.isArray(_defaults) ? [..._defaults] : [_defaults] : []
@@ -2238,9 +2258,9 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 		const A = t>13?'iarr[j+':'arr[j+'
 		const count = attrs
 		if(t>=12&&t<16){
-			texCheck.push(`let t${id}=-1;if(a${id}.t){if((t${id}=Tex.auto(a${id}.t,${-(t==8)}))==-1){i&&draw(b^boundUsed);t${id}=Tex.auto(a${id}.t,${-(t==8)})}t${id}|=a${id}.l<<8}`)
+			texCheck.push(`let t${id}=-1;if(a${id}.t){if((t${id}=Tex.auto(a${id}.t,${-(t>13)}))==-1){i&&draw(b^boundUsed);t${id}=Tex.auto(a${id}.t,${-(t>13)})}t${id}|=a${id}.l<<8}`)
 			const v = addAttr(1), v2 = addAttr(2), v3 = addAttr(2)
-			fShaderHead.push(`${t==4?'lowp ':t==8?'u':'highp '}vec4 param${id}(vec2 uv){int v=int(${v});if(v<0)return vec4(uintBitsToFloat(${v2}),uintBitsToFloat(${v3}));return ${t==4?'g':t==8?'uG':'fG'}etColor(v&255,vec3(uv*uintBitsToFloat(${v3})+uintBitsToFloat(${v2}),v>>8));}`)
+			fShaderHead.push(`${t==12?'lowp ':t>13?'u':'highp '}vec4 param${id}(vec2 uv){int v=int(${v});if(v<0)return vec4(uintBitsToFloat(${v2}),uintBitsToFloat(${v3}));return ${t==12?'g':t>13?'uG':'fG'}etColor(v&255,vec3(uv*uintBitsToFloat(${v3})+uintBitsToFloat(${v2}),v>>8));}`)
 			fnBody.push(`iarr[j+${count}]=t${id};if(t${id}>=0)arr[j+${count+1}]=a${id}.x,arr[j+${count+2}]=a${id}.y,arr[j+${count+3}]=a${id}.w,arr[j+${count+4}]=a${id}.h;else ${A}${count+1}]=a${id}.x,${A}${count+2}]=a${id}.y,${A}${count+3}]=a${id}.z,${A}${count+4}]=a${id}.w`)
 			sz = 5
 		}else{
@@ -2250,7 +2270,7 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 			}
 			const v = addAttr(sz)
 			fShaderHead.push(`\n#define param${id} ${t<16?'uintBitsToFloat':t<32?names[t&3|4]:''}(${v})\n`)
-			if(sz==1) fnBody.push(A+count+']=a'+id)
+			if(sz==1) fnBody.push(A+count+(t>=28&&t<32?']=q':']=a')+id)
 			else for(let j=0;j<sz;j++) fnBody.push(A+(count+j)+']=a'+id+'.'+'xyzw'[j])
 		}
 		id++
@@ -2486,5 +2506,5 @@ $.loop = render => {
 return $}
 Object.assign($.Gamma, {
 	bitmapOpts: imageBitmapOpts,
-	STENCIL: 1, ALPHA_CHANNEL: 2, PREMULTIPLIED_ALPHA: 4, AUTO_CLEAR_BUFFER: 8, MSAA: 16
+	STENCIL: 1, ALPHA_CHANNEL: 2, AUTO_CLEAR_BUFFER: 8, MSAA: 16
 })}

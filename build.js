@@ -177,12 +177,13 @@ for(const p of pr) await p
 pr.length = 0
 fs.writeFileSync('docs/monolith.d.ts', allDefs.trimEnd())
 fs.writeFileSync('docs/monolith-global.d.ts', allDefsGlobal.trimEnd())
-let all = ['']
+// gamma.js and webgpu.js are interchangeable backends (both define Gamma): each bundle has one of them, followed by the extensions
+const BACKENDS = ['gamma.js', 'webgpu.js']
+const minified = {}
 for(const src of fs.readdirSync('min')) pr.push(fsa.unlink('min/'+src).catch(_=>null))
 for(const p of pr) await p
 pr.length = 0
 for(const src of fs.readdirSync('src').sort()){
-	let i = src == 'gamma.js' ? 0 : all.push('')-1
 	if(!src.endsWith('.js')) continue
 	pr.push(fsa.readFile('src/'+src)
 		.then(code => minify(code+'', tersers[src] ?? defaultTerser))
@@ -190,10 +191,12 @@ for(const src of fs.readdirSync('src').sort()){
 			let {code} = res
 			const fn = postprocessors[src] ?? null
 			if(fn) code = fn(code)
-			all[i] = code
+			minified[src] = code
 			return fsa.writeFile('min/'+src.slice(0, -3) + '.min.js', WATERMARK + code)
 		}))
 }
 for(const p of pr) await p
 pr.length = 0
-fs.writeFileSync('min/monolith.min.js', WATERMARK + all.join(''))
+const extensions = Object.keys(minified).filter(src => !BACKENDS.includes(src)).sort().map(src => minified[src]).join('')
+fs.writeFileSync('min/monolith.min.js', WATERMARK + minified['gamma.js'] + extensions)
+fs.writeFileSync('min/monolith-webgpu.min.js', WATERMARK + minified['webgpu.js'] + extensions)

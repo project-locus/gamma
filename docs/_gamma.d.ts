@@ -3,8 +3,14 @@ declare global{
 	interface Float16Array{}
 	interface opaque{}
 
-	function Gamma(canvas?: HTMLCanvasElement, _?: undefined, flags?: number): GammaInstance
-	function Gamma(canvas: HTMLCanvasElement | undefined, o: object, flags?: number): asserts o is GammaInstance
+	/**
+	 * Create a Gamma instance on a canvas. Resolves once it is ready (rejects if the backend is unavailable)
+	 * 
+	 * Two interchangeable backends define this function: `gamma.js` (WebGL2) and `webgpu.js` (WebGPU, experimental, see BROKEN.md). Load exactly one of them. Shaders are GLSL with either: the WebGPU backend translates them to WGSL
+	 * @param o Object to put the instance's members on, e.g `globalThis`. Default: a new object
+	 */
+	function Gamma(canvas?: HTMLCanvasElement, _?: undefined, flags?: number): Promise<GammaInstance>
+	function Gamma<T extends object>(canvas: HTMLCanvasElement | undefined, o: T, flags?: number): Promise<T & GammaInstance>
 	namespace Gamma{
 		/**
 		 * Options used internally for createImageBitmap(). Do not modify this unless you absolutely know what you are doing
@@ -18,10 +24,6 @@ declare global{
 		 * Allocate an alpha channel. When this flag is disabled, the default draw target acts like an RGB texture and some blending tricks no longer work.
 		 */
 		const ALPHA_CHANNEL: number
-		/**
-		 * Assumes the values drawn are premultiplied, which is standard for the blending model used by Gamma
-		 */
-		const PREMULTIPLIED_ALPHA: number
 		/**
 		 * Automatically clear the canvas before each frame, which allows for an optimization to avoid copying the entire canvas contents each frame
 		 */

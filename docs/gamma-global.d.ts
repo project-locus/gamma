@@ -7,9 +7,13 @@ declare global{
 	 */
 	const canvas: HTMLCanvasElement
 	/**
-	 * The backing WebGL2 context for this canvas
+	 * The backing WebGL2 context for this canvas (`undefined` with the WebGPU backend)
 	 */
-	const gl: WebGL2RenderingContext
+	const gl: WebGL2RenderingContext | undefined
+	/**
+	 * The backing WebGPU context for this canvas (`undefined` with the WebGL backend)
+	 */
+	const wgpu: GPUDevice | undefined
 
 	type vec2 = { x: number, y: number }
 	/**
@@ -257,7 +261,7 @@ declare global{
 		
 		/**
 		 * Create an image-backed texture. This texture is lazily loaded from the source(s)
-		 * @param src 
+		 * @param src Must be at least 1 in length
 		 * @param options Texture options. See the `Texture.options` property (property can be changed at any time)
 		 * @param format Texture format. See `Formats`. Cannot be changed later. Default: `Formats.RGBA`
 		 * @param mipmaps Number of mipmaps to allocate. Default: 1 (_"no mipmaps"_)
@@ -428,7 +432,7 @@ declare global{
 
 		/**
 		 * Copy data from an image-like (img) object to another (this)
-		 * @param img The source to copy data from. URLs and `Blob`s are fetched and decoded first, so the paste happens asynchronously
+		 * @param img The source to copy data from. It may need to be fetched/decoded first, so the paste happens asynchronously
 		 * @param x Left edge of area to paste, in pixels. Default: 0
 		 * @param y Bottom edge of area to paste, in pixels. Default: 0
 		 * @param layer First layer of area to paste. Default: 0
@@ -437,8 +441,7 @@ declare global{
 		 * 
 		 * @performance This method performs an upload to the GPU, which is primarily bandwidth-bound for typical-size textures. Extra preprocessing may be done for certain source types (e.g <img> elements), which may be CPU-bound. It is recommended to use ImageBitmap sources where possible (with the correct options provided by Gamma.bitmapOpts), as they are GPU-ready by design. It may also cause partial pipeline stalls if following draw operations depend on the texture data but have to wait for the upload to finish, however this is mostly mitigated with modern drivers. If the texture was recently used then this will create a light draw boundary (See `Drawable2D.draw()` for more info)
 		 */
-		paste(img: string | Blob, x?: number, y?: number, layer?: number, dstMip?: number): this extends Promise<Texture> ? Promise<this>|null : Promise<this>
-		paste(img: ImageSource, x?: number, y?: number, layer?: number, dstMip?: number): this extends Promise<Texture> ? this|null : this
+		paste(img: ImageSource | ImageSource[], x?: number, y?: number, layer?: number, dstMip?: number): this extends Promise<Texture> ? Promise<this>|null : Promise<this>
 		/**
 		 * Copy data from a (possibly multisampled) `Texture.Surface` to this texture, resolving its samples. The surface must have the same format as this texture
 		 * @param surface The surface to copy data from
@@ -529,6 +532,8 @@ declare global{
 		 * 
 		 * Note that this method has no effect on image-backed textures as their mipmaps (if present) are automatically generated on load, and the texture contents are immutable, so mipmaps never change
 		 * 
+		 * Only valid for formats that can be drawn to: for `R11F_G11F_B10F` textures, only if `Drawable.DRAW_R11F_G11F_B10F`; for `RGB9_E5` textures, only if `Drawable.DRAW_RGB9_E5`. Calling it otherwise (including loading an image into a mipmapped texture of such a format) is undefined behavior
+		 * 
 		 * @performance This method is performed entirely on the GPU, and processes the entire texture, which is relatively slow, especially if only a small portion of the texture has changed. Consider calling this as late as possible, ideally only once you are absolutely sure you need the mipmaps and no further modifications will be done. If the texture was recently used then this will create a light draw boundary (See `Drawable2D.draw()` for more info)
 		 */
 		genMipmaps(): void
@@ -573,6 +578,12 @@ declare global{
 		const DRAW_32F: boolean
 		/** Whether the hardware supports blending operations with xxx32F as a draw target */
 		const BLEND_32F: boolean
+		/** Whether the hardware supports adding an R11F_G11F_B10F texture as a draw target (blending is then also supported) */
+		const DRAW_R11F_G11F_B10F: boolean
+		/** Whether the hardware supports adding an RGB9_E5 texture as a draw target. Drawing to it requires the color mask to enable either all or none of R, G, B and A (see `Drawable.mask`) */
+		const DRAW_RGB9_E5: boolean
+		/** Whether blending operations are supported when drawing to an RGB9_E5 texture as a draw target. Always false if `DRAW_RGB9_E5` is false */
+		const BLEND_RGB9_E5: boolean
 	}
 
 	interface Transformable2D{
@@ -1720,7 +1731,7 @@ declare global{
 		/**
 		 * Upload all points added so far to the GPU, clearing any previously uploaded geometry. This method must be called prior to using the geometry
 		 * This method also clears all points on the CPU, so that you can use the same object to start constructing a new shape, without having to hold on to or manually clear the memory used by the last geometry
-		 * @param order Set the order of vertices, an array of vertex indices. Useful to create multiple orderings of a geometry without duplicating the entire geometry, or to reuse a lot of vertices without excessive memory usage. Omit this parameter to use the default order. When specifying a custom order, the `start` and `length` properties of any subgeometry apply to the array of indices and not the pool of vertices. This array may also include -1 (or the respective maximum unsigned integer) to indicate a "primitive restart", which breaks apart triangle strips, fans, line strips and loops without needing to draw multiple separate geometries. It essentially prevents any unwanted primitives (triangles/lines) from being formed across that boundary.
+		 * @param order Set the order of vertices, an array of vertex indices. Useful to create multiple orderings of a geometry without duplicating the entire geometry, or to reuse a lot of vertices without excessive memory usage. Omit this parameter to use the default order. When specifying a custom order, the `start` and `length` properties of any subgeometry apply to the array of indices and not the pool of vertices. For strip primitive types, this array may also include -1 (or the respective maximum unsigned integer) to indicate a "primitive restart", which breaks apart triangle strips, fans, line strips and loops without needing to draw multiple separate geometries. It essentially prevents any unwanted primitives (triangles/lines) from being formed across that boundary.
 		 */
 		upload(order?: number[] | Uint32Array | Int32Array | Uint16Array | Int16Array | Uint8Array | Int8Array): void
 

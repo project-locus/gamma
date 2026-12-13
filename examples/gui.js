@@ -5,7 +5,7 @@ icon = './examples/fireworks.webp'
 
 const font = Font.chlumsky('/fonts/ubuntu/')
 
-Shader.AA_CIRCLE ??= Shader(`
+Shader.AA_CIRCLE ??= Shader({glsl: `
 void main(){
 	float dist = 0.5 - length(pos - 0.5);
 
@@ -14,7 +14,13 @@ void main(){
 
 	color = param0(pos) * alpha;
 }
-`, {params: COLOR})
+`, wgsl: `
+fn main(){
+	let dist = 0.5 - length(pos - 0.5);
+	let alpha = clamp(dist/fwidth(dist) + 0.5, 0.0, 1.0);
+	color = param0(pos) * alpha;
+}
+`}, {params: COLOR})
 
 const colors = Array.map(96, i => hsla((i>>1)*7.5, (i&1)*.2+.6, .5))
 const confetti = new ParticleContainer({
