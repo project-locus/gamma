@@ -235,6 +235,8 @@ declare global{
 			 * | R32F, RG32F, RGB32F, RGBA32F      | `Float32Array`                     | `w*h*d * channels` |
 			 * | DEPTH32F, DEPTH32F_STENCIL        | `Float32Array`                     | `w*h*d`            |
 			 * | STENCIL                           | Invalid                            | Invalid            |
+			 *
+			 * RGB formats (`RGB`, `RGB8`, `RGB16`, `RGB32`, `RGB16F`, `RGB32F`, ...) are read as 4 channels per pixel, unlike the 3 that `pasteData()` takes, since this is how GPUs store them. The 4th is unused, and its value is unspecified
 			 */
 			readData(x?: number, y?: number, w?: number, h?: number): Promise<ArrayBufferView>
 			/**
@@ -516,6 +518,8 @@ declare global{
 		 * | R32F, RG32F, RGB32F, RGBA32F      | `Float32Array`                     | `w*h*d * channels` |
 		 * | DEPTH32F, DEPTH32F_STENCIL        | `Float32Array`                     | `w*h*d`            |
 		 * | STENCIL                           | Invalid                            | Invalid            |
+		 *
+		 * RGB formats (`RGB`, `RGB8`, `RGB16`, `RGB32`, `RGB16F`, `RGB32F`, ...) are read as 4 channels per pixel, unlike the 3 that `pasteData()` takes, since this is how GPUs store them. The 4th is unused, and its value is unspecified
 		 */
 		readData(x?: number, y?: number, l?: number, w?: number, h?: number, d?: number, mip?: number): this extends Promise<Texture> ? Promise<ArrayBufferView>|null : Promise<ArrayBufferView>
 		
@@ -2002,6 +2006,11 @@ declare global{
 	 * float depth;
 	 * // Override the fragment's depth, for depth testing (see `Drawable.mask`)
 	 * void setDepth(float depth);
+	 *
+	 * // Whether the triangle's vertices appear to go counterclockwise. Always true for points and lines
+	 * // With `CW_ONLY` geometry this is always false, and with `CCW_ONLY` always true. All triangles of a TRIANGLE_STRIP count as having the spin of the first
+	 * // E.g color the back of a 3D shape differently: `if(!face_ccw) color.rgb *= .5;`
+	 * bool face_ccw;
 	 *
 	 * // `COLOR`/`FCOLOR`/`ICOLOR`/`UCOLOR`s are used by calling them with a position, e.g
 	 * void main(){

@@ -335,7 +335,11 @@ class PointerState{
 	static TOUCH = 256
 	static PEN = 512
 	static AIM_AND_POINT = 1024
-	get kind(){ return this.buttons&0xff00 }
+	static CAPTURE = 0x8000
+	setCapture(b = true){ b ? this.buttons |= 0x8000 : this.buttons &= ~0x8000 }
+	popCapture(){ const i = this.buttons & 0x8000; this.buttons &= ~0x8000; return !!i }
+	get capture(){ return !!(this.buttons & 0x8000) }
+	get kind(){ return this.buttons&0x7f00 }
 	constructor(other = null){
 		if(other){
 			this.x = +other.x, this.y = +other.y
@@ -862,6 +866,9 @@ Gamma.input = ($, can = $.canvas) => {
 			if(!id) id = pointers.push(e.pointerId)
 		}
 		can._ictx.setPointer(id, ptr)
+		if(ptr.popCapture()){
+			
+		}
 	}
 	can.addEventListener('pointerover', pointerupdate)
 	can.addEventListener('pointerdown', pointerupdate)

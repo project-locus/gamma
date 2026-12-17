@@ -1217,13 +1217,14 @@ class Tex{
 		const {t} = this
 		if(t.src!==null) return null
 		w = w || t.w; h = h || t.h; d = d || t.d
-		return performRead(t.f, (loc, f0, f2, sz) => {
+		return performRead(t.f, (loc, f0, f2, sz, copy) => {
 			let i = 0
+			if(copy) return readCopy(t, copy, x, y, l, w, h, d, mip, f0, f2, sz)
 			while(d--){
 				gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, loc, t._tex, mip, l++)
 				gl.readPixels(x, y, w, h, f0, f2, sz*(i++))
 			}
-		}, w*h)
+		}, w*h, d)
 	}
 	delete(){
 		const {t} = this
@@ -1255,7 +1256,8 @@ class Tex{
 			gl.activeTexture(gl.TEXTURE0+t.i)
 		}else{
 			const j = maxTex-1+(shfCount==maxTex&&maxTex)
-			if(bound[j]) bound[j].t.i = -1
+			// Draw what uses it, and bind textures again for the next draw, as flush() does
+			if(bound[j]) i&&draw(), bound[j].i = -1, bound[j] = null, sh = lastd = null
 			gl.activeTexture(gl.TEXTURE0+j)
 			gl.bindTexture(gl.TEXTURE_2D_ARRAY, t._tex)
 		}
@@ -1327,14 +1329,79 @@ $.Texture.FILTER_32F = !!gl.getExtension('OES_texture_float_linear')
 $.Texture.ANISOTROPY = maxAniso
 const maxSamples = $.Texture.MAX_MSAA = gl.getParameter(gl.MAX_SAMPLES)
 function deleteRb(){ gl.deleteRenderbuffer(this._tex) }
-const performRead = (f, cb, px) => {
+// Some formats can't be read by readPixels(). Copy their bits to an integer renderbuffer, with a shader, and read that
+// 0: not needed, 1: depth, 2: integers, 3: 32-bit floats, 4: 16-bit floats, 5: RGB9_E5
+const copyKind = f => {
+	const a = f[0], type = f[2]
+	if(a==36012||a==36013) return 1
+	if(f[1]==36248) return 2
+	if(a==35901) return 5
+	if(type==gl.FLOAT && (f[1]==gl.RGB||a==33325||a==33327)) return 3
+	return type==gl.HALF_FLOAT && f[1]==gl.RGB ? 4 : 0
+}
+const readProgs = []
+let readVao = null, readSampler = null
+const readCopy = (t, kind, x, y, l, w, h, d, mip, fmt, type, sz) => {
+	let p = readProgs[kind]
+	if(!p){
+		p = gl.createProgram()
+		const v = gl.createShader(35633), f = gl.createShader(35632)
+		gl.shaderSource(v, '#version 300 es\nvoid main(){gl_Position=vec4(float(gl_VertexID&1)*4.-1.,float(gl_VertexID>>1)*4.-1.,0,1);}')
+		gl.shaderSource(f, `#version 300 es\nprecision highp float;precision highp int;uniform highp ${kind==2?'u':''}sampler2DArray t;uniform ivec4 o;out uvec4 c;void main(){${kind==2?'u':''}vec4 v=texelFetch(t,ivec3(ivec2(gl_FragCoord.xy)+o.xy,o.z),o.w);c=${
+				kind==2 ? 'v' : kind==5 ? 'uvec4(0);float m=max(v.r,max(v.g,v.b));int e=0;while(e<31&&floor(m*exp2(float(24-e))+.5)>511.)e++;uvec3 q=uvec3(floor(v.rgb*exp2(float(24-e))+.5));c.r=q.r|q.g<<9|q.b<<18|uint(e)<<27'
+				: kind==4 ? 'uvec4(packHalf2x16(v.rg),packHalf2x16(v.rg)>>16,packHalf2x16(v.ba),packHalf2x16(v.ba)>>16)&65535u' : 'floatBitsToUint(v)'};}`)
+		gl.compileShader(v); gl.compileShader(f)
+		gl.attachShader(p, v); gl.attachShader(p, f)
+		gl.linkProgram(readProgs[kind] = p)
+		p.t = gl.getUniformLocation(p, 't'); p.o = gl.getUniformLocation(p, 'o')
+	}
+	if(!readVao){
+		readVao = gl.createVertexArray()
+		// The texture's own filters may not be valid for its format
+		gl.samplerParameteri(readSampler = gl.createSampler(), gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST)
+		gl.samplerParameteri(readSampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+	}
+	Tex.fakeBind(t)
+	const unit = t.i >= 0 ? t.i : maxTex-1+(shfCount==maxTex&&maxTex), rb = gl.createRenderbuffer()
+	gl.bindSampler(unit, readSampler)
+	gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
+	gl.renderbufferStorage(gl.RENDERBUFFER, fmt==36244 ? 33334 : fmt==33320 ? 33340 : type==gl.UNSIGNED_BYTE ? 36220 : type==gl.UNSIGNED_SHORT ? 36214 : 36208, w, h)
+	if(curfb != drawfb) gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, curfb = drawfb)
+	gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb)
+	gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb)
+	// There is no depth or stencil buffer, so these tests always pass, and integers are never blended
+	if(~pmask&15) gl.colorMask(1, 1, 1, 1), pmask |= 15
+	if(shpType>>4) gl.disable(gl.CULL_FACE)
+	gl.viewport(0, 0, w, h)
+	gl.bindVertexArray(readVao)
+	gl.useProgram(p)
+	gl.uniform1i(p.t, unit)
+	for(let k = 0; k < d; k++){
+		gl.uniform4i(p.o, x, y, l+k, mip)
+		gl.drawArrays(gl.TRIANGLES, 0, 3)
+		gl.readPixels(0, 0, w, h, fmt, type, sz*k)
+	}
+	gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, null)
+	gl.deleteRenderbuffer(rb)
+	gl.bindVertexArray(sv)
+	if(shpType>>4) gl.enable(gl.CULL_FACE)
+	gl.bindSampler(unit, null)
+	if(t.i < 0) gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
+	curt = lastd = sh = null
+}
+const performRead = (f, cb, px, d = 1) => {
 	i&&draw()
 	let a = f[0], sz = a==33323||a==33338||a==33340||a==33327||a==33328||a==33336 ? 2
 		: a==33321||a==33330||a==33332||a==33334||a==33325||a==33326? 1 : 4, fmt = sz <= 2 ? sz == 1 ? gl.RED : gl.RG : sz == 3 ? gl.RGB : gl.RGBA
-	if(a==36012||a==36013) sz=1, fmt=gl.DEPTH_COMPONENT
+	const copy = copyKind(f), depth = copy==1
+	// Packed formats have one element per pixel
+	const packed = f[2]==33635||f[2]==32819||f[2]==32820||f[2]==gl.UNSIGNED_INT_10F_11F_11F_REV||f[2]==gl.UNSIGNED_INT_2_10_10_10_REV||f[2]==gl.UNSIGNED_INT_5_9_9_9_REV
+	if(packed) fmt = f[1]
+	if(depth || packed) sz = 1
+	if(copy || f[3]<0) fmt = sz <= 2 ? sz == 1 ? 36244 : 33320 : 36249
 	a = f[2] == gl.UNSIGNED_BYTE ? 1 : f[2] == gl.FLOAT ? 4 : f[2] == gl.UNSIGNED_INT || f[2] == gl.UNSIGNED_INT_10F_11F_11F_REV || f[2] == gl.UNSIGNED_INT_2_10_10_10_REV || f[2] == gl.UNSIGNED_INT_5_9_9_9_REV ? 4 : 2
-	sz *= px
-	let pack, loc = (f[3]&65535)||gl.COLOR_ATTACHMENT0
+	sz *= px*d
+	let pack, loc = copy ? gl.COLOR_ATTACHMENT0 : (f[3]&65535)||gl.COLOR_ATTACHMENT0
 	if(lastPboSize == sz*a) pack = lastPbo, lastPboSize = -1, pboUsed = true
 	else{
 		gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack = gl.createBuffer())
@@ -1344,7 +1411,7 @@ const performRead = (f, cb, px) => {
 			lastPboSize = -1, lastPbo = pack, pboUsed = true
 		}
 	}
-	cb(loc, fmt, f[2], sz*a)
+	cb(loc, fmt, copy ? a==1 ? gl.UNSIGNED_BYTE : a==2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT : f[2], sz*a/d, copy)
 	gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, loc, gl.RENDERBUFFER, null)
 	if(pack != lastPbo) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, lastPbo)
 	return new Promise(r0 => {
@@ -1354,7 +1421,7 @@ const performRead = (f, cb, px) => {
 			if(pack != lastPbo) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack)
 			gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, arr)
 			// Unconvert depth values
-			if(fmt==gl.DEPTH_COMPONENT)
+			if(depth)
 				for(let i = arr.length; i--; ) arr[i] = 1e-19/arr[i]
 			r0(arr)
 			if(pack != lastPbo){
@@ -1373,6 +1440,11 @@ const performRead = (f, cb, px) => {
 }
 function readDataRb(x=0, y=0, w=0, h=0){
 	w = w || this.width; h = h || this.height
+	if(copyKind(this.f)){
+		// Only textures can be used by shaders
+		const t = $.Texture(w, h, 1, 0, this.f).paste(this, 0, 0, 0, 0, x, y, w, h), r = t.readData()
+		return t.delete(), r
+	}
 	return performRead(this.f, (loc, f0, f2) => {
 		gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, loc, gl.RENDERBUFFER, this._tex)
 		gl.readPixels(x, y, w, h, f0, f2, 0)
@@ -1409,8 +1481,8 @@ class Drw2D extends t2D{
 	subPersp(zsc=1){ return new Drw2t3D(this.t,this._mask,this._shp,this._sh,this.a,this.b,0,this.c,this.d,0,this.e,this.f,zsc) }
 	sub3d(){ return new Drw3t2D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,this.c,this.d,0,0,this.e,this.f) }
 	sub3dPersp(z0=0,zsc=1){ return new Drw3D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,0,this.c,this.d,0,this.e*zsc,this.f*zsc,zsc,this.e*z0,this.f*z0,z0) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=1,e=0,f=0){ if(typeof a=='object')({a,b,c,d,e,f}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=1,e=0,f=0){ if(typeof a=='object')({a,b,c,d,e,f}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2; if(lastd == this) lastd = null }
 	pixelRatio(){ return sqrt(abs(this.a*this.d-this.b*this.c)*this.t.W*this.t.H) }
 	draw(...values){
 		const i = this._sh(6,values)
@@ -1456,8 +1528,8 @@ class Drw2t3D extends t2t3D{
 	subPersp(){ return this.sub() }
 	sub3d(){ return new Drw3D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,this.c,this.d,this.e,this.f,0,0,0,this.g,this.h,this.i) }
 	sub3dPersp(z0=0,zsc=1){ return new Drw3D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,this.c,this.d,this.e,this.f,this.g*zsc,this.h*zsc,this.i*zsc,this.g*z0,this.h*z0,this.i*z0) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2; if(lastd == this) lastd = null }
 	pixelRatio(){
 		const {i} = this
 		const v = (this.a*i-this.g*this.c) * (this.e*i-this.h*this.f)
@@ -1515,8 +1587,8 @@ class Drw3t2D extends t3t2D{
 	sub2dXY(){ return new Drw2D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.c,this.d,this.g,this.h) }
 	sub2dZY(){ return new Drw2D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.e,this.f,this.c,this.d,this.g,this.h) }
 	sub2dXZ(){ return new Drw2D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.e,this.f,this.g,this.h) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=1,e=0,f=0,g=0,h=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=1,e=0,f=0,g=0,h=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3; if(lastd == this) lastd = null }
 	draw(...values){
 		const v = this._sh(8,values)
 		arr[v  ] = this.g; arr[v+1] = this.a; arr[v+2] = this.c; arr[v+3] = this.e
@@ -1564,8 +1636,8 @@ class Drw3D extends t3D{
 	sub2dXY(){ return new Drw2t3D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.c,this.d,this.e,this.f,this.j,this.k,this.l) }
 	sub2dZY(){ return new Drw2t3D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.g,this.h,this.i,this.d,this.e,this.f,this.j,this.k,this.l) }
 	sub2dXZ(){ return new Drw2t3D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.c,this.g,this.h,this.i,this.j,this.k,this.l) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this.j=m.j;this.k=m.k;this.l=m.l;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1,j=0,k=0,l=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i,j,k,l}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this.j=j;this.k=k;this.l=l;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this.j=m.j;this.k=m.k;this.l=m.l;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1,j=0,k=0,l=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i,j,k,l}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this.j=j;this.k=k;this.l=l;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3; if(lastd == this) lastd = null }
 	draw(...values){
 		const v = this._sh(12,values)
 		arr[v  ] = this.j; arr[v+1] = this.a; arr[v+2] = this.d; arr[v+3] = this.g
@@ -1668,7 +1740,7 @@ const x = Object.getOwnPropertyDescriptors({
 				}else if(pmask&240) gl.disable(gl.STENCIL_TEST)
 			}
 			if(d&256) gl.depthMask(m&256)
-			if(d&1536) m&1536 ? ((pmask&1536)||gl.enable(gl.DEPTH_TEST), gl.depthFunc(521-(m>>9&3)*3)) : gl.disable(gl.DEPTH_TEST)
+			if(d&1792) m&1792 ? ((pmask&1792)||gl.enable(gl.DEPTH_TEST), gl.depthFunc(m&1536 ? 521-(m>>9&3)*3 : 519)) : gl.disable(gl.DEPTH_TEST)
 			if(d>>11){
 				if((m<<1>>12)==147473) gl.disable(gl.BLEND)
 				else{
@@ -1838,7 +1910,7 @@ Object.assign($.Blend = (src = 17, combine = 9, dst = 0, a2c = false) => src|dst
 	MULTIPLY: 151808,
 	MULTIPLY_MIX: 158440,
 	SUBTRACT: 739457,
-	REVERSE_SUBTRACT: 1017985,
+	REVERSE_SUBTRACT: 886913,
 	MIN: 297105, MAX: 444561,
 	BEHIND: 149751,
 	INVERT: 154105
@@ -1850,7 +1922,7 @@ function draw(b = shuniBind){
 	gl.bufferData(gl.ARRAY_BUFFER, iarr, 35040, 0, i)
 	fd += i; i /= shCount; fdc++; fs += i
 	shpElT ?
-	  gl.drawElementsInstanced(shpType&7, shpLen, shpElT, shpStart, i)
+	  gl.drawElementsInstanced(shpType&7, shpLen, shpElT, shpStart<<(shpElT-5121>>1), i)
 	: gl.drawArraysInstanced(shpType&7, shpStart, shpLen, i)
 	i = 0; boundUsed = b
 	if(pendingFences.length){ fencetail ??= pendingFences[0]; for(const f of pendingFences){
@@ -1882,52 +1954,31 @@ const vfgen = (three, vparams, _defaults = []) => {
 	let id = 0
 	const fShaderHead = [], vShaderHead = [], vShaderBody = []
 	const vFnParams = [], vFnBody = ['']
-	let vattrs = 2+three, flatvarys = 0, lerpvarys = 2+three, _vcount = 2+three
+	// Components used so far: _vcount of the attributes o0, o1... and of the varyings GL_v0, GL_v1... (interpolated) and GL_V0, GL_V1... (flat, raw bits)
+	// o0 and GL_v0 are declared by Shader(), and start with the position
+	let flatvarys = 0, lerpvarys = 2+three, _vcount = 2+three
 	for(const t of vparams){
 		if((t&15)>=12)
 			throw 'Vertex parameter cannot be a texture'
-		const sz = (t&3)+1, n = names[t&3|(t>>4&15)<<2], flat = t>15
+		const sz = (t&3)+1, n = names[t&3|(t>>4&3)<<2], flat = t>15, v = []
 		_defaults[id] ??= sz==1?0:sz==2?v2z:sz==3?v3z:v4z
 		vFnParams.push(`${id}:a${id}=_defaults[${id}]`)
 		const A = (t&63)>13?'iarr[i+':'arr[i+'
 		if(sz==1) vFnBody.push(A+_vcount+']=a'+id)
 		else for(let j=0;j<sz;j++) vFnBody.push(A+(_vcount+j)+']=a'+id+'.'+'xyzw'[j])
-		const vid = ''+(vattrs>>2)
-		const oStart = vattrs&3, oEnd = ((vattrs += sz)&3)||4
-		let vvarys = flat ? flatvarys : lerpvarys
-		const vStart = vvarys&3, vEnd = ((vvarys += sz)&3)||4
-		if(flat) flatvarys = vvarys; else lerpvarys = vvarys
-		let nm = ''
-		if(oEnd <= (oStart||4)){
-			const pos = (vattrs>>2)-(sz==4+oStart)
-			vShaderHead.push(`layout(location=${maxAttribs-1-pos})in uvec4 o${pos};`)
+		for(let j=0;j<sz;j++){
+			const at = _vcount++, to = flat ? flatvarys++ : lerpvarys++, name = (flat?'GL_V':'GL_v')+(to>>2)
+			if(!(at&3)) vShaderHead.push(`layout(location=${maxAttribs-1-(at>>2)})in uvec4 o${at>>2};`)
+			if(!(to&3)) vShaderHead.push(`${flat?'flat out u':'out '}vec4 ${name};`), fShaderHead.push(`${flat?'flat in u':'in '}vec4 ${name};`)
+			const src = `o${at>>2}.${'xyzw'[at&3]}`
+			vShaderBody.push(`${name}.${'xyzw'[to&3]}=${flat?src:`uintBitsToFloat(${src})`};`)
+			v.push(name+'.'+'xyzw'[to&3])
 		}
-		if(oEnd <= oStart){
-			nm = `uvec${sz}(o${vid}.${'xyzw'.slice(oStart,4)},o${vattrs>>2}.${'xyzw'.slice(0, oEnd)})`
-		}else{
-			if(oEnd==4&&oStart==0) nm = 'v' + vid
-			else nm = `o${vid}.` + 'xyzw'.slice(oStart, oEnd)
-		}
-		if(!flat) nm = `uintBitsToFloat(${nm})`
-		const start = `GL_${flat?'V':'v'}${vid}.`
-		if(vEnd <= (vStart||4))
-			vShaderHead.push(`${flat?'flat out u':'out '}vec4 ${(flat?'GL_V':'GL_v')+((vvarys>>2)-(sz==4+vStart))};`)
-		if(vEnd <= vStart){
-			const name1 = (flat?'GL_V':'GL_v')+(vvarys>>2)
-			const v = `${flat?'u':''}vec${sz}(${start+'xyzw'.slice(vStart)},${name1+'.'+'xyzw'.slice(0, vEnd)})`
-			fShaderHead.push(`${flat?'flat in u':'in '}vec4 ${name1};\n#define vparam${vid} ${t>=64&&t<80?`uintBitsToFloat(${v})`:v}\n`)
-			vShaderBody.push(`${n} t${id}=${nm};${start+'xyzw'.slice(vStart)}=t${id}.${'xyzw'.slice(0, 4-vStart)};${name1}.${'xyzw'.slice(0, vEnd)}=t${id}.${'xyzw'.slice(4-vStart,sz)};`)
-		}else{
-			const v = start + 'xyzw'.slice(vStart, vEnd)
-			fShaderHead.push(`\n#define vparam${vid} ${t>=64&&t<80?`uintBitsToFloat(${v})`:v}\n`)
-			vShaderBody.push(`${start+'xyzw'.slice(vStart,vEnd)}=${nm};`)
-		}
-		_vcount += sz
+		fShaderHead.push(`\n#define vparam${id} ${n}(${flat&&!(t&48)?v.map(v => `uintBitsToFloat(${v})`):v})\n`)
 		id++
 	}
 	vFnBody[0] = `let{i,arr,iarr}=this;if((this.i=i+${_vcount})>arr.length){${ArrayBuffer.prototype.transfer ? `iarr=this.iarr=new Int32Array(iarr.buffer.transfer(i+${_vcount}<<3))` : `const oa=iarr;iarr=this.iarr=new Int32Array(i+${_vcount}<<1);iarr.set(oa,0)`};arr=this.arr=new Float32Array(iarr.buffer)}`
 	vFnBody.push('return i')
-	if(flatvarys) vShaderHead.push(`flat out uvec4 GL_V0;`), fShaderHead.push(`flat in uvec4 GL_V0;`)
 	const _pack = eval(`(function({${vFnParams}}){${vFnBody.join(';')}})`)
 	return {three, _pack, _vcount, fsh: fShaderHead.join(''), vsh: vShaderHead.join(''), vshb: vShaderBody.join('')}
 }
@@ -2047,7 +2098,7 @@ function setupGenericVao3(t){
 	const vlowest = maxAttribs-(t._vcount+3>>2)
 	for(let i = maxAttribs-1,j=0; i >= vlowest; i--,j+=16){
 		gl.enableVertexAttribArray(i)
-		gl.vertexAttribIPointer(i,i==vlowest?t._vcount&3:4,gl.UNSIGNED_INT,t._vcount<<2,j)
+		gl.vertexAttribIPointer(i,i==vlowest?(t._vcount-1&3)+1:4,gl.UNSIGNED_INT,t._vcount<<2,j)
 	}
 	gl.enableVertexAttribArray(0)
 	gl.enableVertexAttribArray(1)
@@ -2068,7 +2119,7 @@ const y = Object.getOwnPropertyDescriptors({
 			if(!t4) gl.disable(gl.CULL_FACE)
 			else{
 				if(!ot4) gl.enable(gl.CULL_FACE)
-				gl.frontFace(gl.CW + (t4>>1))
+				gl.cullFace(1027 + t4 + ((t4 == 3)<<1))
 			}
 		}
 		shpStart = this._s; shpLen = this._l
@@ -2222,7 +2273,7 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	outputs = typeof outputs=='number' ? [outputs] : outputs || []
 	if(outputs.length > $.Drawable.MAX_TARGETS) throw `Too many shader outputs (Drawable.MAX_TARGETS == ${$.Drawable.MAX_TARGETS})`
 	const matWidth = 3+vertex.three
-	const fnParams = [], fnBody = [''], vShaderHead = [`#version 300 es\nprecision highp float;precision highp int;layout(location=0)in mat3x${matWidth} m;layout(location=${maxAttribs-1})in uvec4 o0;out vec4 GL_v0;`], vShaderBody = [`void main(){gl_Position.xyw=vec${matWidth}(1.,GL_v0.xy${vertex.three?'z':''}=uintBitsToFloat(o0.xy${vertex.three?'z':''}))*m;gl_Position.xy=gl_Position.xy*2.-gl_Position.w;gl_Position.z=1e-19;gl_PointSize=1.;`], fShaderHead = [`#version 300 es\nprecision highp float;precision highp int;in vec4 GL_v0;\n#define color color0\n#define depth (1./gl_FragCoord.w)\n#define setDepth(f) (gl_FragDepth=1e-19/(f))\n#define dGetValue(a,b) (1e-19/fGetColor(a,b).x)\n#define dGetPixel(a,b,c) (1e-19/fGetPixel(a,b,c).x)\n#define pos GL_v0.xy${matWidth>3?'z':''}\n`+outputs.map((o,i) => `layout(location=${i})out ${!o?'':o==16||o==32?'u':'lowp '}vec4 color${i};`).join(''),'']
+	const fnParams = [], fnBody = [''], vShaderHead = [`#version 300 es\nprecision highp float;precision highp int;layout(location=0)in mat3x${matWidth} m;layout(location=${maxAttribs-1})in uvec4 o0;out vec4 GL_v0;`], vShaderBody = [`void main(){gl_Position.xyw=vec${matWidth}(1.,GL_v0.xy${vertex.three?'z':''}=uintBitsToFloat(o0.xy${vertex.three?'z':''}))*m;gl_Position.xy=gl_Position.xy*2.-gl_Position.w;gl_Position.z=1e-19;gl_PointSize=1.;`], fShaderHead = [`#version 300 es\nprecision highp float;precision highp int;in vec4 GL_v0;\n#define color color0\n#define face_ccw gl_FrontFacing\n#define depth (1./gl_FragCoord.w)\n#define setDepth(f) (gl_FragDepth=1e-19/(f))\n#define dGetValue(a,b) (1e-19/fGetColor(a,b).x)\n#define dGetPixel(a,b,c) (1e-19/fGetPixel(a,b,c).x)\n#define pos GL_v0.xy${matWidth>3?'z':''}\n`+outputs.map((o,i) => `layout(location=${i})out ${!o?'':o==16||o==32?'u':'lowp '}vec4 color${i};`).join(''),'']
 	if(!ccext) fShaderHead[0]+='void GL_main();void main(){gl_FragDepth=1e-19*gl_FragCoord.w;GL_main();}\n#define main GL_main\n'
 	let used = 0, fCount = 0, iCount = 0, attrs = 0
 	const texCheck = [], held = []
@@ -2263,7 +2314,7 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 			texCheck.push(`let t${id}=-1;if(a${id}.t){if((t${id}=Tex.auto(a${id}.t,${-(t>13)}))==-1){i&&draw(${['shuniBind', ...held].join('|')});t${id}=Tex.auto(a${id}.t,${-(t>13)})}t${id}|=a${id}.l<<8}`)
 			held.push(`unitBit(t${id},${-(t>13)})`)
 			const v = addAttr(1), v2 = addAttr(2), v3 = addAttr(2)
-			fShaderHead.push(`${t==12?'lowp ':t>13?'u':'highp '}vec4 param${id}(vec2 uv){int v=int(${v});if(v<0)return vec4(uintBitsToFloat(${v2}),uintBitsToFloat(${v3}));return ${t==12?'g':t>13?'uG':'fG'}etColor(v&255,vec3(uv*uintBitsToFloat(${v3})+uintBitsToFloat(${v2}),v>>8));}`)
+			fShaderHead.push(`${t==12?'lowp ':t>13?'u':'highp '}vec4 param${id}(vec2 uv){int v=int(${v});if(v<0)return ${t>13?`uvec4(${v2},${v3})`:`vec4(uintBitsToFloat(${v2}),uintBitsToFloat(${v3}))`};return ${t==12?'g':t>13?'uG':'fG'}etColor(v&255,vec3(uv*uintBitsToFloat(${v3})+uintBitsToFloat(${v2}),v>>8));}`)
 			fnBody.push(`iarr[j+${count}]=t${id};if(t${id}>=0)arr[j+${count+1}]=a${id}.x,arr[j+${count+2}]=a${id}.y,arr[j+${count+3}]=a${id}.w,arr[j+${count+4}]=a${id}.h;else ${A}${count+1}]=a${id}.x,${A}${count+2}]=a${id}.y,${A}${count+3}]=a${id}.z,${A}${count+4}]=a${id}.w`)
 			sz = 5
 		}else{
@@ -2273,7 +2324,7 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 				sz = 1
 			}
 			const v = addAttr(sz)
-			fShaderHead.push(`\n#define param${id} ${t<16?'uintBitsToFloat':t<32?names[t&3|4]:''}(${v})\n`)
+			fShaderHead.push(`\n#define param${id} ${t<16?'uintBitsToFloat':t<28?names[t&3|4]:t<32?'int':''}(${v})\n`)
 			if(sz==1) fnBody.push(A+count+(t>=28&&t<32?']=q':']=a')+id)
 			else for(let j=0;j<sz;j++) fnBody.push(A+(count+j)+']=a'+id+'.'+'xyzw'[j])
 		}
@@ -2325,12 +2376,13 @@ $.Shader = (src, {params, defaults: _defaults, uniforms, uniformDefaults: _uDefa
 	fCount = fCount?iCount?fCount+round(intFrac * (maxTex-fCount-iCount)):maxTex:0
 	iCount = iCount && maxTex - fCount
 	let T = null, head = `precision highp usampler2DArray; precision ${used&2?'highp':'lowp'} sampler2DArray;`
-	// any tex
-	if(used&15) head += `uniform sampler2DArray GL_f[${fCount}];\
-ivec3 textureSize(int u,int l){${switcher(i=>`return textureSize(GL_${i<fCount?'f['+i:'i['+(i-fCount)}],l);`,0,maxTex)}}\n#define getSize textureSize\n`
+	// Both before textureSize(), which uses them. GLSL has no empty arrays
+	if(fCount) head += `uniform sampler2DArray GL_f[${fCount}];`
+	if(iCount) head += `uniform usampler2DArray GL_i[${iCount}];`
+	// any tex. Integer textures have units from maxTex on
+	if(used&15) head += `ivec3 textureSize(int u,int l){${fCount?`${iCount?`if(u<${maxTex})`:''}{${switcher(i=>`return textureSize(GL_f[${i}],l);`,0,fCount)}}`:''}${iCount?switcher(i=>`return textureSize(GL_i[${i-maxTex}],l);`,maxTex,maxTex+iCount):''}}\n#define getSize textureSize\n`
 	// any int tex
-	if(used&12) head += `uniform usampler2DArray GL_i[${iCount}];\
-uvec4 uGetColor(int u,vec3 p){${switcher(i=>`return texture(GL_i[${i-maxTex}],p);`,maxTex,2*maxTex-fCount)}}\
+	if(used&12) head += `uvec4 uGetColor(int u,vec3 p){${switcher(i=>`return texture(GL_i[${i-maxTex}],p);`,maxTex,2*maxTex-fCount)}}\
 uvec4 uGetPixel(int u,ivec3 p,int l){${switcher(i=>`return texelFetch(GL_i[${i-maxTex}],p,l);`,maxTex,2*maxTex-fCount)}}\
 uvec4 uGetColor(usampler2DArray u,vec3 p){return texture(u,p);}\
 uvec4 uGetPixel(usampler2DArray u,ivec3 p,int l){return texelFetch(u,p,l);}
@@ -2344,7 +2396,7 @@ vec4 fGetPixel(int u,ivec3 p,int l){${T||switcher(i=>`return texelFetch(GL_f[${i
 	fShaderHead[1] = head
 	const fMask = 32-fCount&&(-1>>>fCount|0)
 	uniFnBody[0] = `i&&draw(0);if(sh!=s){gl.useProgram(program);switchShader(s,${fCount},${fMask},${matWidth>3 ? attrs+matWidth*(matWidth-1)+')' : `lv==shVao3?${attrs+9}:${attrs+6});switchVao(lv)`}}`
-	const bind = vlowest==maxAttribs-1?`gl.vertexAttribIPointer(${vlowest},${vertex._vcount&3},gl.UNSIGNED_INT,${vertex._vcount<<2},0)`:`for(let i=${maxAttribs-1},j=0;i>=${vlowest};i--,j+=16){gl.vertexAttribIPointer(i,i==${vlowest}?${vertex._vcount&3}:4,gl.UNSIGNED_INT,${vertex._vcount<<2},j)`
+	const bind = vlowest==maxAttribs-1?`gl.vertexAttribIPointer(${vlowest},${(vertex._vcount-1&3)+1},gl.UNSIGNED_INT,${vertex._vcount<<2},0)`:`for(let i=${maxAttribs-1},j=0;i>=${vlowest};i--,j+=16){gl.vertexAttribIPointer(i,i==${vlowest}?${(vertex._vcount-1&3)+1}:4,gl.UNSIGNED_INT,${vertex._vcount<<2},j)}`
 	fnBody[0] = `sz+=${attrs};if(lastd!==this){this._setv();const sd=sh!=s,{_shp}=this,_st=_shp.t;if(sd||sz!=shCount){i&&draw(sd?0:shuniBind);switchShader(s,${fCount},${fMask},sz);if(sd)gl.useProgram(program),B();${matWidth>3 ? `}if(sv!=_st.v)i&&draw(),switchVao(_st.v);if(s!=_st.L||sz!=_st.Ls){i&&draw();if(!_st.Ls)setupGenericVao3(_st);setVao(sz>${8+attrs},0,false);_st.L=s;_st.Ls=sz` : `switchVao(lv=sz>${8+attrs}?shVao3:shVao)}if(lv.geo!=_st.b){i&&draw();gl.bindBuffer(gl.ARRAY_BUFFER,lv.geo=_st.b);${bind};gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,_st._elB)`}}if(shp!=_shp)_shp._setShp();}`+texCheck.join(';')+`;const k=grow(sz),j=k+sz-${attrs}`
 	fnBody.push('return k')
 	const setVao = (persp=false, off=0,nw=true) => {
@@ -2400,6 +2452,10 @@ vec4 fGetPixel(int u,ivec3 p,int l){${T||switcher(i=>`return texelFetch(GL_f[${i
 	const uniLocs = uniNames.map(n => gl.getUniformLocation(program, n))
 	for(let i = 0; i < maxTex; i++)
 		gl.uniform1i(gl.getUniformLocation(program, i<fCount?'GL_f['+i+']':'GL_i['+(i-fCount)+']'), i>=fCount?maxTex+i-fCount:i)
+	for(let i = 0; i < uniforms.length; i++){
+		const t = uniforms[i]
+		if((t&15)>13) gl.uniform1i(gl.getUniformLocation(program, (t<16?'GL_u':'uni')+i), maxTex)
+	}
 	s.vertex = vertex
 	s.three = vertex.three
 	s.outputs = outputs.length

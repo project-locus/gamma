@@ -3503,17 +3503,12 @@ const toGPU = (f, data, n) => {
 }
 // Convert data read from the GPU to what the user expects
 const fromGPU = (f, data, n) => {
-	const {p, ch} = f
+	const {p} = f
 	if(f.dep){ for(let i = data.length; i--;) data[i] = 1e-19/data[i]; return data }
 	if(!p) return data
-	if(p == 1 || p == 5){
-		const C = p == 5 ? F32 : data.constructor, out = new C(n*ch)
-		for(let i = 0, j = 0; i < out.length; i++, j++){
-			if(ch == 3 && (j&3) == 3) j++
-			out[i] = p == 5 ? fromHalf(data[j]) : data[j]
-		}
-		return out
-	}
+	// RGB formats are read as 4 channels
+	if(p == 1) return data
+	if(p == 5) return F32.from(data, fromHalf)
 	const out = new U16(n)
 	for(let i = 0, j = 0; i < n; i++, j += 4){
 		const r = data[j], g = data[j+1], b = data[j+2], a = data[j+3]
@@ -3652,7 +3647,7 @@ const alphaOne = (t, x, y, l, mip, w, h) => {
 	t.u = gen
 }
 
-// Depth textures can't be written by copies (and encoded ones can't be read either): pasteData()/readData() go through r32float with a full-screen draw
+// Depth textures can't be written by copies (and only be read whole, encoded ones not at all): pasteData()/readData() go through r32float with a full-screen draw
 // The uniform holds (offset x, offset y, encoded, 0)
 const dpMods = {}, dpLayouts = {}, dpPipes = new Map()
 const dpSetup = (kind, f) => {
@@ -3916,9 +3911,9 @@ class Tex{
 		if(!t.tex) return Promise.reject('Texture deleted')
 		w = w || t.w; h = h || t.h; d = d || t.d
 		const f = t.f
-		if(f.enc) return depthRead(t, x, y, l, w, h, d, mip)
+		if(f.dep) return depthRead(t, x, y, l, w, h, d, mip)
 		return performRead(f, w, h, d, (e, dst) => {
-			e.copyTextureToBuffer({texture: t.tex, mipLevel: mip, origin: [x, y, l], aspect: f.dep ? 'depth-only' : 'all'}, dst, [w, h, d])
+			e.copyTextureToBuffer({texture: t.tex, mipLevel: mip, origin: [x, y, l]}, dst, [w, h, d])
 			t.u = gen
 		})
 	}
@@ -3971,9 +3966,9 @@ function readSurface(x=0, y=0, w=0, h=0){
 	if(this.msaa > 1 || !this.tex) return Promise.reject('Cannot read from a multisampled surface')
 	w = w || this.width; h = h || this.height
 	const f = this.f
-	if(f.enc) return depthRead(this, x, y, 0, w, h, 1, 0)
+	if(f.dep) return depthRead(this, x, y, 0, w, h, 1, 0)
 	return performRead(f, w, h, 1, (e, dst) => {
-		e.copyTextureToBuffer({texture: this.tex, origin: [x, y, 0], aspect: f.dep ? 'depth-only' : 'all'}, dst, [w, h, 1])
+		e.copyTextureToBuffer({texture: this.tex, origin: [x, y, 0]}, dst, [w, h, 1])
 		this.u = gen
 	})
 }
@@ -4284,7 +4279,6 @@ const getPipeline1 = (s, t, persp, type, cull, ifmt, m3, plane) => {
 	const vAttrs = []
 	for(let k = 0; k < vc+3>>2; k++) vAttrs.push({shaderLocation: 3+nA+k, offset: k*16, format: chunkFmt(k, vc)})
 	const topology = TOPO[type], strip = topology.endsWith('strip')
-	const cw = cull == 1
 	p = device.createRenderPipeline({
 		layout: s.g3 ? layout3(s, m3).layout : s.v.layout,
 		vertex: { module: s.v.mod, entryPoint: persp ? 'GL_vp' : 'GL_vm', buffers: [
@@ -4293,7 +4287,7 @@ const getPipeline1 = (s, t, persp, type, cull, ifmt, m3, plane) => {
 		]},
 		// Encoded depth must be written by the shader, but only matters if depth is tested or written (otherwise keep early depth testing)
 		fragment: { module: s.v.mod, entryPoint: ds?.enc && m&1792 ? 'GL_fmE' : s.fd && !ds?.dep ? 'GL_fmN' : 'GL_fm', targets },
-		primitive: { topology, stripIndexFormat: strip && ifmt ? ifmt : undefined, cullMode: cull ? 'back' : 'none', frontFace: cw != t.flip ? 'cw' : 'ccw' },
+		primitive: { topology, stripIndexFormat: strip && ifmt ? ifmt : undefined, cullMode: cull ? cull == 1 ? 'front' : 'back' : 'none', frontFace: t.flip ? 'cw' : 'ccw' },
 		depthStencil,
 		multisample: { count: sc, alphaToCoverageEnabled: sc > 1 && m < 0 }
 	})
@@ -4352,6 +4346,8 @@ const record = n => {
 	const gt = g.t
 	if(gt._vcount !== s.vertex._vcount || !gt.vb) return
 	let type = g._t&7, start = g._s, len = g._l, ib = gt.ib, ifmt = gt.ifmt
+	// CW_ONLY|CCW_ONLY: no triangle is left
+	if(type > 3 && (g._t&48) == 48) return
 	// Flat varyings: WebGPU takes them from the first vertex, WebGL from the last (see emulate())
 	const rot = s.vertex.nf > 0
 	if(type == 6 || type == 2 || type && rot || gt.rs && (type < 2 || type == 4)){
@@ -4504,8 +4500,8 @@ class Drw2D extends t2D{
 	subPersp(zsc=1){ return new Drw2t3D(this.t,this._mask,this._shp,this._sh,this.a,this.b,0,this.c,this.d,0,this.e,this.f,zsc) }
 	sub3d(){ return new Drw3t2D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,this.c,this.d,0,0,this.e,this.f) }
 	sub3dPersp(z0=0,zsc=1){ return new Drw3D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,0,this.c,this.d,0,this.e*zsc,this.f*zsc,zsc,this.e*z0,this.f*z0,z0) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=1,e=0,f=0){ if(typeof a=='object')({a,b,c,d,e,f}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=1,e=0,f=0){ if(typeof a=='object')({a,b,c,d,e,f}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2; if(lastd == this) lastd = null }
 	pixelRatio(){ return sqrt(abs(this.a*this.d-this.b*this.c)*this.t.W*this.t.H) }
 	draw(...values){ this.drawv(values) }
 	drawRect(x=0, y=0, w=1, h=1, ...values){ this.drawRectv(x, y, w, h, values) }
@@ -4538,8 +4534,8 @@ class Drw2t3D extends t2t3D{
 	subPersp(){ return this.sub() }
 	sub3d(){ return new Drw3D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,this.c,this.d,this.e,this.f,0,0,0,this.g,this.h,this.i) }
 	sub3dPersp(z0=0,zsc=1){ return new Drw3D(this.t,this._mask,$.Geometry3D.CUBE,$.Shader.COLOR_3D_XZ,this.a,this.b,this.c,this.d,this.e,this.f,this.g*zsc,this.h*zsc,this.i*zsc,this.g*z0,this.h*z0,this.i*z0) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this._mask=324306959;this._sh=$.Shader.DEFAULT;this._shp=geo2; if(lastd == this) lastd = null }
 	pixelRatio(){
 		const {i} = this
 		const v = (this.a*i-this.g*this.c) * (this.e*i-this.h*this.f)
@@ -4581,8 +4577,8 @@ class Drw3t2D extends t3t2D{
 	sub2dXY(){ return new Drw2D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.c,this.d,this.g,this.h) }
 	sub2dZY(){ return new Drw2D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.e,this.f,this.c,this.d,this.g,this.h) }
 	sub2dXZ(){ return new Drw2D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.e,this.f,this.g,this.h) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=1,e=0,f=0,g=0,h=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=1,e=0,f=0,g=0,h=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3; if(lastd == this) lastd = null }
 	draw(...values){ this.drawv(values) }
 	drawCube(x=0, y=0, z=0, xs=1, ys=1, zs=1, ...values){ this.drawCubev(x, y, z, xs, ys, zs, values) }
 	drawMat(a=1, b=0, c=0, d=0, e=1, f=0, g=0, h=0, i=1, j=0, k=0, l=0, ...values){ this.drawMatv(a, b, c, d, e, f, g, h, i, j, k, l, values) }
@@ -4616,8 +4612,8 @@ class Drw3D extends t3D{
 	sub2dXY(){ return new Drw2t3D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.c,this.d,this.e,this.f,this.j,this.k,this.l) }
 	sub2dZY(){ return new Drw2t3D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.g,this.h,this.i,this.d,this.e,this.f,this.j,this.k,this.l) }
 	sub2dXZ(){ return new Drw2t3D(this.t,this._mask,geo2,$.Shader.DEFAULT,this.a,this.b,this.c,this.g,this.h,this.i,this.j,this.k,this.l) }
-	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this.j=m.j;this.k=m.k;this.l=m.l;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp }
-	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1,j=0,k=0,l=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i,j,k,l}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this.j=j;this.k=k;this.l=l;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3 }
+	resetTo(m){ this.a=m.a;this.b=m.b;this.c=m.c;this.d=m.d;this.e=m.e;this.f=m.f;this.g=m.g;this.h=m.h;this.i=m.i;this.j=m.j;this.k=m.k;this.l=m.l;this._mask=m._mask;this._sh=m._sh;this._shp=m._shp; if(lastd == this) lastd = null }
+	reset(a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0,i=1,j=0,k=0,l=0){ if(typeof a=='object')({a,b,c,d,e,f,g,h,i,j,k,l}=a);this.a=a;this.b=b;this.c=c;this.d=d;this.e=e;this.f=f;this.g=g;this.h=h;this.i=i;this.j=j;this.k=k;this.l=l;this._mask=324306959;this._sh=$.Shader.COLOR_3D_XZ;this._shp=geo3; if(lastd == this) lastd = null }
 	draw(...values){ this.drawv(values) }
 	drawCube(x=0, y=0, z=0, xs=1, ys=1, zs=1, ...values){ this.drawCubev(x, y, z, xs, ys, zs, values) }
 	drawMat(a=1, b=0, c=0, d=0, e=1, f=0, g=0, h=0, i=1, j=0, k=0, l=0, ...values){ this.drawMatv(a, b, c, d, e, f, g, h, i, j, k, l, values) }
@@ -4801,7 +4797,7 @@ Object.assign($.Blend = (src = 17, combine = 9, dst = 0, a2c = false) => src|dst
 	MULTIPLY: 151808,
 	MULTIPLY_MIX: 158440,
 	SUBTRACT: 739457,
-	REVERSE_SUBTRACT: 1017985,
+	REVERSE_SUBTRACT: 886913,
 	MIN: 297105, MAX: 444561,
 	BEHIND: 149751,
 	INVERT: 154105
@@ -5333,9 +5329,9 @@ return o;
 @vertex fn GL_vp(i:GL_VIP)->GL_VO{return GL_v(GL_VI(${fields}),i.m2);}
 `
 	// Fragment stage
-	Object.assign(defs, {color: 'color0', pos: three ? 'GL_I.v0.xyz' : 'GL_I.v0.xy', depth: 'GL_I.v0.w', yDir: 'GL_VP.y.x', getColor: 'fGetColor', getPixel: 'fGetPixel'}, defs)
+	Object.assign(defs, {color: 'color0', pos: three ? 'GL_I.v0.xyz' : 'GL_I.v0.xy', depth: 'GL_I.v0.w', face_ccw: 'GL_FF', yDir: 'GL_VP.y.x', getColor: 'fGetColor', getPixel: 'fGetPixel'}, defs)
 	const usesDepth = glsl !== null ? /\b(setDepth|gl_FragDepth)\b/.test(glsl) : /\bsetDepth\b/.test(src)
-	const ff = glsl !== null && /\bgl_FrontFacing\b/.test(glsl)
+	const ff = glsl !== null ? /\b(gl_FrontFacing|face_ccw)\b/.test(glsl) : /\bface_ccw\b/.test(src)
 	const otypes = outputs.map(o => o==16||o==32)
 	const prelude = `${vsh}
 var<private>GL_I:GL_VO;
@@ -5350,13 +5346,13 @@ ${WGSL_DEPTH}`
 	else{
 		glerse ??= loadGlerse()
 		otypes.forEach((u, k) => { gdecl.push(`${u?'u':''}vec4 color${k};`); gvars['color'+k] = 'color'+k })
-		gdecl.push(`${three ? 'vec3' : 'vec2'} pos;float depth;void setDepth(float);`)
+		gdecl.push(`${three ? 'vec3' : 'vec2'} pos;float depth;bool face_ccw;void setDepth(float);`)
 		if(fc) gdecl.push('vec4 fGetColor(int,vec3);vec4 fGetPixel(int,ivec3,int);float dGetValue(int,vec3);float dGetPixel(int,ivec3,int);')
 		if(ic) gdecl.push('uvec4 uGetColor(int,vec3);uvec4 uGetPixel(int,ivec3,int);ivec4 iGetColor(int,vec3);ivec4 iGetPixel(int,ivec3,int);')
 		// textureSize() of a slot, as in the WebGL2 backend
 		if(fc+ic) gdecl.push('ivec3 textureSize(int,int);'), gfns['textureSize(int, int)'] = 'getSize'
 		for(const k in defs) if(/^(v?param|uni)\d+$/.test(k)) gvars[k] = defs[k]
-		Object.assign(gvars, {pos: defs.pos, depth: defs.depth, gl_FragDepth: 'GL_D', gl_FrontFacing: 'GL_FF', gl_PointCoord: 'vec2f(.5)',
+		Object.assign(gvars, {pos: defs.pos, depth: defs.depth, gl_FragDepth: 'GL_D', gl_FrontFacing: 'GL_FF', face_ccw: 'GL_FF', gl_PointCoord: 'vec2f(.5)',
 			// gl_FragCoord counts from the bottom of the target
 			gl_FragCoord: 'vec4f(GL_I.GL_p.x,select(GL_VP.y.y-GL_I.GL_p.y,GL_I.GL_p.y,GL_VP.y.x>0.),GL_I.GL_p.zw)'})
 		let ir, r
