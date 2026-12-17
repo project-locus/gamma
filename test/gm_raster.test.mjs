@@ -13,7 +13,7 @@ const thread = ({ raster, pipelines, memory, stack, scratch }) => {
   const { exports } = new WebAssembly.Instance(raster, { env: { memory } }), table = exports.__indirect_function_table
   exports.__stack_pointer.value = stack + STACK
   for (const { module, index, at } of pipelines) {
-    const { pipeline } = new WebAssembly.Instance(module, { math: Math, env: { memory, scratch: new WebAssembly.Global({ value: 'i32' }, scratch + at) } }).exports
+    const { pipeline } = new WebAssembly.Instance(module, { env: { memory, scratch: new WebAssembly.Global({ value: 'i32' }, scratch + at) } }).exports
     while (table.length <= index) table.grow(1)
     table.set(index, pipeline)
   }

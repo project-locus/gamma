@@ -2,7 +2,7 @@
 
 A backend for Gamma that draws without WebGL or WebGPU. Sprites are rasterised by C code (`tileshader/gm_raster.c`, `tileshader/gm_work.c`) in WebAssembly, with a pool of workers, and shaders are compiled to WebAssembly SIMD by glerse's tile shader backend.
 
-Load `min/gamma-tileshader.min.js` (89 KB gzipped) instead of `gamma.js` or `webgpu.js`, never together. It defines the same `Gamma`, and the extensions (`input.js`, `font.js`, `gui.js`, `utils.js`) work on top of it as usual. `min/monolith-tileshader.min.js` includes them:
+Load `min/gamma-tileshader.min.js` (90 KB gzipped) instead of `gamma.js` or `webgpu.js`, never together. It defines the same `Gamma`, and the extensions (`input.js`, `font.js`, `gui.js`, `utils.js`) work on top of it as usual. `min/monolith-tileshader.min.js` includes them:
 
 ```js
 await Gamma(canvas, globalThis, Gamma.ALPHA_CHANNEL)
@@ -12,22 +12,25 @@ loop(() => ctx.drawRect(0, 0, .5, .5, vec4(1, 0, 0, 1)))
 
 ## Requirements
 
-The workers share memory, so the page must be cross-origin isolated. Serve it over HTTPS (or from localhost) with these headers, otherwise `Gamma()` rejects with a message that says so:
+To draw with several workers, they must share memory, which browsers only allow if the page is cross-origin isolated. Serve it over HTTPS (or from localhost) with these headers:
 
 ```
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
+Without them everything still works, but with a single worker, so drawing is slower, and `Gamma()` logs a warning. `$.gl.shared` tells which it is.
+
 A Content Security Policy must allow `worker-src blob:` and `script-src 'wasm-unsafe-eval' 'unsafe-eval'` (Gamma generates code).
 
 ## How it works
 
 - The main thread packs sprites straight into the shared memory and never waits. It makes lists of commands (draw, clear, upload, mipmaps, read), which all workers run together with `gm_run()`. The order of commands is kept.
+- Without shared memory, the only worker has a memory of its own. The main thread keeps a mirror with the same addresses, where only what it writes itself is valid. Those parts are copied and transferred along with each list, and the worker transfers back what `readData()` asks for. As the main thread only finds out between tasks that a list is done, drawing a lot in one task takes more memory.
 - To show a frame, a worker reads the canvas back into an `ImageBitmap`. It's put on the canvas by an `ImageBitmapRenderingContext`: in the worker if the canvas can be transferred (`transferControlToOffscreen`), otherwise the bitmap is posted to the main thread.
 - `loop()` skips a frame if the workers are 2 frames behind. Outside of `loop()`, what was drawn is shown with the next frame after `flush()`.
 
-`Gamma.threads` is the number of workers of instances created from then on, by default one less than the number of CPU threads. `$.backend` is `'software-tileshader'`, and `$.gl` has `memory`, `threads` and `offscreen` (whether the canvas is drawn to by a worker).
+`Gamma.threads` is the number of workers of instances created from then on, by default one less than the number of CPU threads. It has no effect without shared memory. `$.backend` is `'software-tileshader'`, and `$.gl` has `memory` (the mirror, without shared memory), `shared`, `threads` and `offscreen` (whether the canvas is drawn to by a worker).
 
 ## Differences from the WebGL2 backend
 

@@ -904,9 +904,10 @@ const RASTER = /*#raster*/''
 
 // ---- Workers ----
 // Every worker runs every command list with gm_run(), which splits the work. Worker 0 also shows the canvas.
+// Without shared memory there is one worker, with a memory of its own. Messages then have what the main thread wrote, see "Memory" below
 // Must not use anything from outside: its source is the worker's script
 const workerMain = function(){
-	let c2 = null, ex, memory, me, n, done, can = null, bc = null, img = null, seq = 0, shown = 0
+	let c2 = null, ex, memory, shared, me, n, done, can = null, bc = null, img = null, seq = 0, shown = 0
 	const pics = new Map()
 	const show = (p, w, h) => {
 		// ImageData can't be shared memory, so this is a copy
@@ -927,12 +928,16 @@ const workerMain = function(){
 	const list = d => {
 		const table = ex.__indirect_function_table
 		for(const [i, bytes, scratch, size] of d.pipes){
-			const {exports: {pipeline}} = new WebAssembly.Instance(new WebAssembly.Module(bytes), {math: Math, env: {memory, scratch: new WebAssembly.Global({value: 'i32'}, scratch+me*size|0)}})
+			const {exports: {pipeline}} = new WebAssembly.Instance(new WebAssembly.Module(bytes), {env: {memory, scratch: new WebAssembly.Global({value: 'i32'}, scratch+me*size|0)}})
 			if(table.length <= i) table.grow(i+64-table.length)
 			table.set(i, pipeline)
 		}
 		if(d.n) ex.gm_run(d.list, d.n)
 		if(d.show && !me) show(...d.show)
+		if(!shared){
+			const outs = d.outs.map(([p, n]) => memory.buffer.slice(p, p+n))
+			return postMessage({id: d.id, outs}, outs)
+		}
 		const a = new Int32Array(memory.buffer, done, n)
 		Atomics.store(a, me, d.id)
 		// The last worker to finish says so
@@ -948,7 +953,15 @@ const workerMain = function(){
 		pics.set(d.load, b.map(b => { c.drawImage(b, 0, 0); b.close(); return c.getImageData(0, 0, w, h).data }))
 		postMessage({load: d.load, w, h})
 	}).catch(e => postMessage({load: d.load, error: e+''}))
+	// Make the memory as large as on the main thread, and write to it what was written there
+	const sync = ({size, at, data, puts}) => {
+		if(size > memory.buffer.byteLength) memory.grow((size-memory.buffer.byteLength)/65536)
+		const u8 = new Uint8Array(memory.buffer)
+		for(let k = 0, o = 0; k < at.length; k += 2) u8.set(data.subarray(o, o += at[k+1]), at[k])
+		for(const [p, a] of puts) u8.set(a, p)
+	}
 	onmessage = ({data: d}) => {
+		if(d.sync) sync(d.sync)
 		if(d.list !== undefined) return list(d)
 		if(d.src) return load(d)
 		if(d.store !== undefined){
@@ -957,7 +970,8 @@ const workerMain = function(){
 			pics.delete(d.store)
 			return postMessage({stored: d.store})
 		}
-		({memory, me, n, done} = d)
+		({memory, shared, me, n, done} = d)
+		if(!shared) memory = new WebAssembly.Memory(memory)
 		ex = new WebAssembly.Instance(d.raster, {env: {memory}}).exports
 		ex.__stack_pointer.value = d.stack
 		if(can = d.can) bc = can.getContext('bitmaprenderer', {alpha: d.alpha})
@@ -976,24 +990,48 @@ const offscreenBitmap = () => { try{ return !!new OffscreenCanvas(1, 1).getConte
 const offscreen2d = () => { try{ return !!new OffscreenCanvas(1, 1).getContext('2d') }catch{ return false } }
 
 $.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
-if(typeof SharedArrayBuffer == 'undefined') throw 'The WASM backend needs SharedArrayBuffer: serve the page over HTTPS with the headers "Cross-Origin-Opener-Policy: same-origin" and "Cross-Origin-Embedder-Policy: require-corp"'
+// Only if the page is cross-origin isolated. Otherwise there is a single worker, see "Memory"
+const shared = typeof SharedArrayBuffer != 'undefined'
+if(!shared) console.warn('Gamma (WASM): no SharedArrayBuffer, so drawing is limited to a single thread. To use several, serve the page over HTTPS with the headers "Cross-Origin-Opener-Policy: same-origin" and "Cross-Origin-Embedder-Policy: require-corp"')
 $.flags = flags
 $.canvas = can
-let memory = null
-for(let maximum = 65536; !memory; maximum >>= 1) try{ memory = new WebAssembly.Memory({initial: 256, maximum, shared: true}) }catch(e){ if(maximum <= 1024) throw e }
-const raster = await WebAssembly.compile(Uint8Array.from(atob(RASTER), c => c.charCodeAt()))
+let memory = null, maximum = 65536
+while(!memory) try{ memory = new WebAssembly.Memory({initial: 256, maximum, shared}) }catch(e){ if((maximum >>= 1) < 1024) throw e }
+// The rasteriser imports a shared memory. Atomics work on any memory, so only the flags of the import (shared: 2, has a maximum: 1) have to change
+const rasterCode = shared ? atob(RASTER) : atob(RASTER).replace('\x03env\x06memory\x02\x03', '\x03env\x06memory\x02\x01')
+const raster = await WebAssembly.compile(Uint8Array.from(rasterCode, c => c.charCodeAt()))
 const heap = (await WebAssembly.instantiate(raster, {env: {memory}})).exports.__heap_base.value
 
 // ---- Memory ----
 // All of it is managed here. What a command list refers to is only released once every worker is done with that list:
 // cur is the list being made, queue those that the workers have
-const newList = () => ({id: 0, frees: [], chunks: [], cbs: [], show: false})
+// outs: what readData() waits for, as {p, n: address and size, data: the bytes, if the memory isn't shared}
+const newList = () => ({id: 0, frees: [], chunks: [], cbs: [], outs: [], show: false})
 let cur = newList(), serial = 0
 const queue = [], pool = []
 // arr, iarr and u8 are the whole memory
 let arr, iarr, u8
 const views = () => { const b = memory.buffer; arr = new F32(b); iarr = new Int32Array(b); u8 = new U8(b) }
 views()
+// Without shared memory, `memory` is only a mirror of the worker's, with the same addresses. The worker's has the pixels, while here only
+// what the main thread writes is valid. All of that must be given to wrote() or put(), and is sent with the next list.
+// wrote(): n bytes at p were, or will be until then, written through the views. put(): write bytes that aren't read again here
+let writes = [], puts = []
+const wrote = (p, n) => { if(!shared && n) writes.push(p, n) }
+const put = (p, a) => { if(shared) u8.set(a, p); else puts.push([p, a.slice()]) }
+// For a message to the worker. The buffers are added to `transfer`
+const takeWrites = transfer => {
+	if(shared) return null
+	let n = 0
+	for(let k = 1; k < writes.length; k += 2) n += writes[k]
+	const data = new U8(n), s = {size: memory.buffer.byteLength, at: writes, data, puts}
+	n = 0
+	for(let k = 0; k < writes.length; k += 2) data.set(u8.subarray(writes[k], writes[k]+writes[k+1]), n), n += writes[k+1]
+	transfer.push(data.buffer)
+	for(const [, a] of puts) transfer.push(a.buffer)
+	writes = []; puts = []
+	return s
+}
 // Free blocks, sorted by address
 const freeAt = [], freeSize = [], sizes = new Map()
 // Memory from here on was never used, so it's 0. wasFresh: before the last malloc()
@@ -1038,13 +1076,15 @@ const malloc = n => {
 }
 release(ceil(heap/16)*16, memory.buffer.byteLength-ceil(heap/16)*16)
 // Structs that live as long as the current list. Not cleared
-let structs = 0, structsEnd = 0
+let structs = 0, structsEnd = 0, structsSent = 0
+const sendStructs = () => { wrote(structsSent, structs-structsSent); structsSent = structs }
 const talloc = n => {
 	n = n+15&-16
-	if(n > STRUCTS){ const p = malloc(n); free(p); return p }
+	if(n > STRUCTS){ const p = malloc(n); free(p); wrote(p, n); return p }
 	if(structs+n > structsEnd){
+		sendStructs()
 		if(structsEnd) free(structsEnd-STRUCTS)
-		structsEnd = (structs = malloc(STRUCTS))+STRUCTS
+		structsEnd = (structsSent = structs = malloc(STRUCTS))+STRUCTS
 	}
 	const p = structs
 	structs += n
@@ -1072,20 +1112,25 @@ const endPass = () => {
 const cmd = (kind, p) => { draw(); endPass(); cmds.push(kind, p) }
 const submit = (show = null) => {
 	draw(); endPass()
+	if(lost) writes = [], puts = []
 	if(lost || !cmds.length && !show && !pre.length) return
 	cmds = pre.concat(cmds)
 	const n = cmds.length>>1, p = talloc(n*16)
 	for(let k = 0, j = p>>>2; k < n; k++) iarr[j++] = cmds[2*k], iarr[j++] = 0, iarr[j++] = 0, iarr[j++] = cmds[2*k+1]
 	cur.id = ++serial; cur.show = !!show
 	queue.push(cur)
-	const msg = {list: p, n, id: serial, pipes, show}
-	for(const w of workers) w.postMessage(msg)
+	sendStructs()
+	wrote(chunkSent*4, (i-chunkSent)*4); chunkSent = i
+	const transfer = [], msg = {list: p, n, id: serial, pipes, show, outs: cur.outs.map(o => [o.p, o.n]), sync: takeWrites(transfer)}
+	for(const w of workers) w.postMessage(msg, transfer)
 	cur = newList(); cmds = []; pre = []; pipes = []
 }
+// The last list that is done, if the memory isn't shared. Then it only changes between tasks, as the worker sends a message
+let lastDone = 0
 // Release what the workers are done with
 const poll = () => {
-	let done = Infinity
-	for(let k = 0; k < threads; k++) done = min(done, Atomics.load(iarr, (doneAt>>>2)+k))
+	let done = shared ? Infinity : lastDone
+	if(shared) for(let k = 0; k < threads; k++) done = min(done, Atomics.load(iarr, (doneAt>>>2)+k))
 	while(queue.length && queue[0].id <= done){
 		const l = queue.shift()
 		for(const f of l.cbs) f()
@@ -1095,7 +1140,7 @@ const poll = () => {
 }
 // f is called once everything so far is done
 const after = f => { submit(); if(queue.length) queue[queue.length-1].cbs.push(f); else queueMicrotask(f) }
-const threads = Math.clamp(globalThis.Gamma.threads || (navigator.hardwareConcurrency||4)-1, 1, 32)|0
+const threads = !shared ? 1 : Math.clamp(globalThis.Gamma.threads || (navigator.hardwareConcurrency||4)-1, 1, 32)|0
 const stacks = malloc(threads*STACK), doneAt = malloc(threads*4), workers = []
 u8.fill(0, doneAt, doneAt+threads*4)
 
@@ -1118,12 +1163,18 @@ const loads = new Map(), workerLoads = offscreen2d()
 			w.onerror = e => { fail(e); j('Could not start a worker: ' + e.message) }
 			w.onmessageerror = fail
 			w.onmessage = () => { w.onmessage = onMessage; r() }
-			w.postMessage({raster, memory, me, n: threads, done: doneAt, stack: stacks+(me+1)*STACK|0, can: me ? null : surface, alpha: !!(flags&2)}, !me && surface ? [surface] : [])
+			w.postMessage({raster, memory: shared ? memory : {initial: memory.buffer.byteLength/65536, maximum}, shared, me, n: threads, done: doneAt, stack: stacks+(me+1)*STACK|0, can: me ? null : surface, alpha: !!(flags&2)}, !me && surface ? [surface] : [])
 		})))
 	}finally{ URL.revokeObjectURL(url) }
 }
 function onMessage({data: d}){
 	if(!d) return poll()
+	if(d.outs){
+		// Lists finish in order
+		queue[0].outs.forEach((o, k) => o.data = new U8(d.outs[k]))
+		lastDone = d.id
+		return poll()
+	}
 	if(d.b){
 		setReal('width', d.b.width); setReal('height', d.b.height)
 		return bitmapCtx.transferFromImageBitmap(d.b)
@@ -1132,7 +1183,8 @@ function onMessage({data: d}){
 	if(d.load === undefined || d.error !== undefined) loads.delete(id)
 	if(d.error !== undefined) return l.fail(d.error)
 	if(d.load === undefined) return l.done()
-	workers[threads-1].postMessage({store: id, to: l.alloc(d.w, d.h)})
+	const to = l.alloc(d.w, d.h), transfer = []
+	workers[threads-1].postMessage({store: id, to, sync: takeWrites(transfer)}, transfer)
 }
 // The size of a canvas that was given away can't be set, and is out of date when read
 const setReal = (k, v) => { const p = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(can), k); if(p.get.call(can) != v) p.set.call(can, v) }
@@ -1148,11 +1200,12 @@ if(offscreen) can.toBlob = (f, type, q) => {
 	c.toBlob(f, type, q)
 }
 $.backend = 'software-tileshader'
-$.gl = {memory, threads, offscreen}
+$.gl = {memory, shared, threads, offscreen}
 
 // ---- Drawing state ----
 // Sprites from b0 to i (in words of arr/iarr) are packed but not yet a draw. They all use sh (with matrices of shM floats, and shN words in all), shp, curt and pmask
-let i = 0, b0 = 0, lim = 0, chunk = 0
+// chunkSent: the workers have the chunk up to here
+let i = 0, b0 = 0, lim = 0, chunk = 0, chunkSent = 0
 let sh = null, shM = 0, shN = 0, shp = null, curt = null, pmask = 0, lastd = null
 let fdc = 0, fs = 0, fd = 0
 // Changes when textures are deleted, so that targets are checked again
@@ -1164,7 +1217,7 @@ const pack = n => {
 		// Let the workers start on this while more is packed
 		if(chunk) cur.chunks.push(chunk), submit()
 		chunk = pool.pop() ?? malloc(CHUNK)
-		i = b0 = chunk>>>2; lim = i+(CHUNK>>>2)
+		i = b0 = chunkSent = chunk>>>2; lim = i+(CHUNK>>>2)
 	}
 	const j = i
 	i += n
@@ -1307,6 +1360,7 @@ const levelPixels = (w, h) => (w+1-(w+1)%2)*(h+1-(h+1)%2)
 const describe = t => {
 	if(t.p) free(t.p)
 	const j = (t.p = malloc(28+4*t.m))>>>2
+	wrote(t.p, 28+4*t.m)
 	iarr[j] = t.o; iarr[j+1] = t.w; iarr[j+2] = t.h; iarr[j+3] = t.d; iarr[j+4] = t.m
 	arr[j+5] = t.lo; arr[j+6] = t.hi
 	for(let k = 0; k < t.m; k++) iarr[j+7+k] = t.at[k]
@@ -1333,6 +1387,7 @@ const storage = t => {
 		const rows = size >= 65536 ? used>>>14 : 0
 		if(rows) pre.push(CMD_CLEAR, rawClear(p, 2048, rows*2, 0, 0, 0, 0))
 		u8.fill(0, p+rows*16384, p+used)
+		wrote(p+rows*16384, used-rows*16384)
 	}
 	describe(t)
 }
@@ -1374,7 +1429,7 @@ const uploadImages = (t, mip, x, y, l, w, h, n, src, premultiply, flip) => {
 const pasteImages = (t, mip, x, y, l, w, h, imgs) => {
 	for(const img of imgs){
 		const bmp = typeof ImageBitmap != 'undefined' && img instanceof ImageBitmap, data = pixelsOf(img, w, h), p = malloc(data.length)
-		u8.set(data, p); free(p)
+		put(p, data); free(p)
 		fd += data.length*.25
 		uploadImages(t, mip, x, y, l++, w, h, 1, p, img.premultiply ?? true, img.flipY ?? !bmp)
 	}
@@ -1412,13 +1467,13 @@ const copyArea = (t, mip, x, y, l, t2, mip2, x2, y2, l2, w, h, d) => {
 }
 const performRead = (t, x, y, l, w, h, d, mip) => {
 	// RGB formats are read as 4 channels
-	const {f} = t, c = f.c == 3 ? 4 : f.c, n = w*h*d*c, {A} = f, bpp = c*A.BYTES_PER_ELEMENT, p = malloc(n*A.BYTES_PER_ELEMENT)
-	if(mip >= t.m || x < 0 || y < 0 || x+w > max(1, t.w>>>mip) || y+h > max(1, t.h>>>mip) || l+d > t.d) u8.fill(0, p, p+n*A.BYTES_PER_ELEMENT)
-	else cmd(CMD_READ, words(t.p, mip, f.b, x, y, l, w, h, d, p, w*bpp, w*h*bpp, bpp, f.half ? READ_FLOAT : 0))
-	free(p)
+	const {f} = t, c = f.c == 3 ? 4 : f.c, n = w*h*d*c, {A} = f, bpp = c*A.BYTES_PER_ELEMENT, bytes = n*A.BYTES_PER_ELEMENT
+	// Stays 0 if the area is not inside of the level
+	const out = mip >= t.m || x < 0 || y < 0 || x+w > max(1, t.w>>>mip) || y+h > max(1, t.h>>>mip) || l+d > t.d ? null : {p: malloc(bytes), n: bytes, data: null}, p = out?.p
+	if(out) cmd(CMD_READ, words(t.p, mip, f.b, x, y, l, w, h, d, p, w*bpp, w*h*bpp, bpp, f.half ? READ_FLOAT : 0)), cur.outs.push(out), free(p)
 	return new Promise(r => after(() => {
 		const a = new A(n)
-		new U8(a.buffer).set(u8.subarray(p, p+a.byteLength))
+		if(out) new U8(a.buffer).set(out.data ?? u8.subarray(p, p+bytes))
 		// Unconvert depth values
 		if(f.dep) for(let i = n; i--; ) a[i] = 1e-19/a[i]
 		r(a)
@@ -1536,7 +1591,7 @@ class Tex{
 		const bpp = f.c*f.A.BYTES_PER_ELEMENT, n = w*h*d*bpp
 		if(data.byteLength < n) return console.error('Texture.pasteData(): not enough data'), this
 		const p = malloc(n)
-		u8.set(ArrayBuffer.isView(data) ? new U8(data.buffer, data.byteOffset, n) : new U8(data, 0, n), p)
+		put(p, ArrayBuffer.isView(data) ? new U8(data.buffer, data.byteOffset, n) : new U8(data, 0, n))
 		upload(t, mip, x, y, l, w, h, d, p, w*bpp, w*h*bpp, bpp, f.half ? UPLOAD_TO(1)|UPLOAD_FLOAT : 0)
 		free(p)
 		fd += n*.25
@@ -1598,6 +1653,7 @@ $.Texture.from = (src, o = 0, fmt = $.Formats.RGBA, mips = 0) => {
 // Stand-ins for textures that can't be sampled, like WebGL's: (0, 0, 0, 1)
 const black = $.Texture(1, 1).t, blackInt = $.Texture(1, 1, 1, 0, $.Formats.RGBA8).t
 u8[black.mem+3] = 255; u8[blackInt.mem+3] = 1
+wrote(black.mem, 4); wrote(blackInt.mem, 4)
 const BLACK = {t: null, x: 0, y: 0, z: 0, w: 1}
 // The texture to sample for a TEXTURE value
 const texOf = (a, int) => {
@@ -1695,7 +1751,7 @@ const pipeline = (s, t, m, mat, type) => {
 			const uniforms = {}
 			for(const n in s._words) uniforms[n] = {sprite: (mat+s._words[n])*4}
 			for(const n in s._uwords) uniforms[n] = {bindings: s._uwords[n]*4}
-			const bytes = s._link.compile({shared: true, perspective: mat == 9 || mat == 12, inputs: s._inputs, uniforms, textures: s._textures(), targets, frontFacing: front ? 'frag' : true})
+			const bytes = s._link.compile({shared, perspective: mat == 9 || mat == 12, inputs: s._inputs, uniforms, textures: s._textures(), targets, frontFacing: front ? 'frag' : true})
 			const size = s._link.scratchSize
 			pipes.push([p = ++pipeCount, bytes, malloc(size*threads), size])
 		}
@@ -2239,7 +2295,8 @@ const y = Object.getOwnPropertyDescriptors({
 		if(t.idx) free(t.idx)
 		t.mem = n ? malloc(n*4) : 0; t.idx = t.isz = 0; t.ok = true
 		const v = t.arr, dims = 2+t.three, m = t.min = [Infinity, Infinity, dims < 3 ? 0 : Infinity], M = t.max = [-Infinity, -Infinity, dims < 3 ? 0 : -Infinity]
-		iarr.set(t.iarr.subarray(0, n), t.mem>>>2)
+		// geometry() reads it again, so no put()
+		iarr.set(t.iarr.subarray(0, n), t.mem>>>2); wrote(t.mem, n*4)
 		for(let k = 0; k < n; k += t._vcount) for(let d = 0; d < dims; d++){
 			const x = v[k+d]
 			if(x < m[d]) m[d] = x
@@ -2257,7 +2314,7 @@ const y = Object.getOwnPropertyDescriptors({
 			for(const k of order) if(k > top && k != restart) top = k
 			if(top*t._vcount >= n) t.ok = false, console.error('Geometry.upload(): index out of range')
 			t.isz = order.BYTES_PER_ELEMENT; t.idx = malloc(order.byteLength)
-			u8.set(new U8(order.buffer, order.byteOffset, order.byteLength), t.idx)
+			put(t.idx, new U8(order.buffer, order.byteOffset, order.byteLength))
 		}
 		t.arr = new Float32Array(8)
 		t.iarr = new Int32Array(t.arr.buffer)
@@ -2588,7 +2645,7 @@ return $}
 Object.assign($.Gamma, {
 	bitmapOpts: imageBitmapOpts,
 	STENCIL: 1, ALPHA_CHANNEL: 2, AUTO_CLEAR_BUFFER: 8, MSAA: 16,
-	// Number of workers. 0: one less than the number of CPU threads
+	// Number of workers, if memory can be shared (otherwise 1). 0: one less than the number of CPU threads
 	threads: 0
 })
 })(globalThis)

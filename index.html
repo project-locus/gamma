@@ -18,7 +18,7 @@ To use the sources instead, load one of src/gamma.js, src/webgpu.js or src/gamma
 	const params = new URLSearchParams(location.search)
 	// ?webgpu: use the experimental WebGPU backend (see WEBGPU_BROKEN.md)
 	const webgpu = params.has('webgpu')
-	// ?tileshader: draw on the CPU (see TILESHADER.md). Needs the headers that test/serve.mjs sends
+	// ?tileshader: draw on the CPU (see TILESHADER.md). Only uses several threads with the headers that test/serve.mjs sends
 	const tileshader = params.has('tileshader')
 	// ?example=name: which of examples/ to run
 	let example = params.get('example')

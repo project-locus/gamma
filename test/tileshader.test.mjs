@@ -5,10 +5,18 @@ import test from 'node:test'
 import { launch } from './chrome.mjs'
 
 const open = async (t, page, o) => { const c = await launch(page, o); t.after(c.close); return c }
+// Nothing but the warning about the headers, if they are missing
+const checkLogs = (c, isolated) => {
+  const warning = /^warning: .*Cross-Origin-Opener-Policy/
+  assert.deepEqual(c.logs.filter(l => isolated || !warning.test(l)), [])
+  if (!isolated) assert.ok(c.logs.some(l => warning.test(l)))
+}
 const options = { timeout: 60000, concurrency: 4 }
 
-test('scenes look the same as with WebGL', options, async t => {
-  const c = await open(t)
+// Without the headers for shared memory, there is one worker with a memory of its own
+for (const isolated of [true, false]) test(`scenes look the same as with WebGL${isolated ? '' : ', without shared memory'}`, options, async t => {
+  const c = await open(t, undefined, { isolated })
+  assert.equal(await c.evaluate('WASM(document.createElement("canvas")).then($ => $.gl.shared)'), isolated)
   // Packed formats can round to another step: 1/31 or 1/15
   const tolerance = { formats: 17, images: 17, blends: 2 }
   for (const name of await c.evaluate('Object.keys(scenes)')) {
@@ -20,12 +28,12 @@ test('scenes look the same as with WebGL', options, async t => {
       assert.ok(p.bad <= p.n * .003, `${name}: ${JSON.stringify(p)}`)
     }
   }
-  assert.deepEqual(c.logs, [])
+  checkLogs(c, isolated)
 })
 
-for (const [name, file] of [['gamma', 'src/gamma.js'], ['gamma', 'min/gamma.min.js'], ['webgpu', 'src/webgpu.js'], ['webgpu', 'min/webgpu.min.js'], ['wasm', 'src/gamma-tileshader.js'], ['wasm', 'min/gamma-tileshader.min.js']])
-  test(`bugs that were fixed: ${file}`, options, async t => {
-    const c = await open(t), unsupported = name == 'webgpu' && !await c.evaluate('navigator.gpu?.requestAdapter().then(a => !!a) ?? false')
+for (const [name, file, isolated = true] of [['gamma', 'src/gamma.js'], ['gamma', 'min/gamma.min.js'], ['webgpu', 'src/webgpu.js'], ['webgpu', 'min/webgpu.min.js'], ['wasm', 'src/gamma-tileshader.js'], ['wasm', 'min/gamma-tileshader.min.js'], ['wasm', 'src/gamma-tileshader.js', false], ['wasm', 'min/gamma-tileshader.min.js', false]])
+  test(`bugs that were fixed: ${file}${isolated ? '' : ', without shared memory'}`, options, async t => {
+    const c = await open(t, undefined, { isolated }), unsupported = name == 'webgpu' && !await c.evaluate('navigator.gpu?.requestAdapter().then(a => !!a) ?? false')
     if (unsupported) return t.skip('no WebGPU')
     for (const s of ['test/bugs.js', file]) await c.evaluate(`new Promise((r, j) => { const e = document.createElement('script'); e.src = '/${s}'; e.onload = () => r(); e.onerror = () => j('${s}'); document.head.append(e) })`)
     for (const bug of await c.evaluate(`Object.keys(bugs)`)) assert.equal(await c.evaluate(`Gamma(document.createElement('canvas'), {}, 15).then($ => check(${JSON.stringify(bug)}, $))`), '', bug)
@@ -33,12 +41,13 @@ for (const [name, file] of [['gamma', 'src/gamma.js'], ['gamma', 'min/gamma.min.
 
 const close = (a, b) => assert.ok(a.flat().every((x, i) => Math.abs(x - b.flat()[i]) <= 2), `${JSON.stringify(a)} instead of ${JSON.stringify(b)}`)
 const R = [255, 0, 0], W = [255, 255, 255], K = [0, 0, 0], AT = [[25, 45], [75, 15], [25, 15], [75, 45], [120, 70]]
-for (const mode of ['offscreen', 'fallback', 'min']) test(`canvas: ${mode}`, options, async t => {
-  const c = await open(t, `test/canvas.html?${mode}`)
+for (const isolated of [true, false]) for (const mode of ['offscreen', 'fallback', 'min']) test(`canvas: ${mode}${isolated ? '' : ', without shared memory'}`, options, async t => {
+  const c = await open(t, `test/canvas.html?${mode}`, { isolated })
   const shot = async (at = AT) => c.evaluate(`pixels('${(await c.screenshot()).toString('base64')}', ${JSON.stringify(at)})`)
   // With an alpha channel: what's behind shines through
   await c.evaluate('start(2).then(() => { scene(); $.flush(); return frames(8) })')
   assert.equal(await c.evaluate('$.gl.offscreen'), mode != 'fallback')
+  assert.equal(await c.evaluate('$.gl.shared'), isolated)
   close(await shot(), [R, [127, 127, 255], W, W, W])
   assert.deepEqual(await c.evaluate(`(async()=>{ const b = await new Promise(r => $.canvas.toBlob(r)), i = await createImageBitmap(b); return [b.type, i.width, i.height] })()`), ['image/png', 100, 60])
   // Not cleared by itself: drawn over the last frame
@@ -65,10 +74,26 @@ for (const mode of ['offscreen', 'fallback', 'min']) test(`canvas: ${mode}`, opt
   const bytes = await c.evaluate(`(async()=>{ await $.wait(); const a = $.gl.memory.buffer.byteLength, v = $.vec4(1); $.loop(() => { n++; const t = $.Texture(256, 256, 1, 0, $.Formats.RGBA, 4); t.pasteData(new Uint8Array(262144)); t.genMipmaps(); for(let k = 0; k < 20000; k++) $.ctx.drawRect(0, 0, .01, .01, t); $.ctx.drawRect(0, 0, 1, 1, v); t.delete() }); await frames(30); await $.wait(); const b = $.gl.memory.buffer.byteLength, m = n; await frames(120); await $.wait(); return [a, b, $.gl.memory.buffer.byteLength, n-m] })()`)
   assert.equal(bytes[1], bytes[2], `the memory keeps growing: ${bytes}`)
   assert.ok(bytes[3] > 10)
-  assert.deepEqual(c.logs, [])
+  checkLogs(c, isolated)
 })
 
-test('a page without the headers gets an error that says so', options, async t => {
+test('without shared memory: images, and more than fits in the first memory', options, async t => {
   const c = await open(t, 'test/canvas.html', { isolated: false })
-  assert.match(await c.evaluate('start(2).then(() => "", e => e)'), /Cross-Origin-Opener-Policy/)
+  const r = await c.evaluate(`(async () => {
+    await start(2)
+    const g = new OffscreenCanvas(2, 1).getContext('2d'), read = async t => [...await t.readData()]
+    g.fillStyle = '#f00'; g.fillRect(0, 0, 1, 1); g.fillStyle = '#00f'; g.fillRect(1, 0, 1, 1)
+    const img = await $.Texture.from(await g.canvas.convertToBlob()), out = [await read(img)]
+    // Pixels at the far end of 64 MB, and many sprites in one task
+    const big = $.Texture(4096, 4096), px = new Uint8Array(4).fill(200)
+    big.pasteData(px, 4095, 4095, 0, 1, 1, 1)
+    out.push([...await big.readData(4095, 4095, 0, 1, 1, 1)])
+    // Blend.ADD leaves alpha alone
+    const t = $.Texture(1, 1, 1, 0, $.Formats.RGBA32F), d = $.Drawable(); d.setTarget(0, t); d.clear(0, 0, 0, 0); d.blend = $.Blend.ADD
+    for(let k = 0; k < 100000; k++) d.draw($.vec4(1))
+    out.push(await read(t), [...await t.readData(5, 5, 0, 1, 1, 1)])
+    return out
+  })()`)
+  assert.deepEqual(r, [[255, 0, 0, 255, 0, 0, 255, 255], [200, 200, 200, 200], [100000, 100000, 100000, 0], [0, 0, 0, 0]])
+  checkLogs(c, false)
 })
