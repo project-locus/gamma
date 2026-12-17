@@ -36,7 +36,7 @@ if(!('sin' in $)){
 }
 const imageBitmapOpts = {imageOrientation: 'flipY', premultiplyAlpha: 'premultiply'}
 const _resolveData = (val, cb, err) => typeof val == 'string' ?
-	fetch(val).then(a => a.blob()).then(val => createImageBitmap(val, imageBitmapOpts)).then(cb, err)
+	Gamma.fetch(val).then(a => a.blob()).then(val => createImageBitmap(val, imageBitmapOpts)).then(cb, err)
 	: val instanceof Blob ?
 		createImageBitmap(val, imageBitmapOpts).then(cb, err)
 		: cb(val)
@@ -897,7 +897,7 @@ $.Transform3D = t3D, $.Transform3D.to2D = t3t2D
 // iPadOS and "request desktop website" report a Mac user agent, but no Mac has a touch screen
 const slowFreshTargets = navigator.maxTouchPoints>1 && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
 
-$.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
+const Gamma = $.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
 $.flags = flags
 /** @type WebGL2RenderingContext */
 $.backend = 'webgl2'
@@ -2566,8 +2566,10 @@ $.loop = render => {
 	return $
 }
 return $}
-Object.assign($.Gamma, {
+Object.assign(Gamma, {
 	bitmapOpts: imageBitmapOpts,
+	// Bound, as the browser's throws if called as a method of something else
+	fetch: $.fetch.bind($),
 	STENCIL: 1, ALPHA_CHANNEL: 2, AUTO_CLEAR_BUFFER: 8, MSAA: 16
 })
 })(globalThis)

@@ -1,4 +1,4 @@
-// Fills in what src/webgpu.js and src/gamma-tileshader.js leave out: glerse (a submodule), and tileshader/gm_raster.wasm (see tileshader/build.sh)
+// Fills in what src/gamma-webgpu.js and src/gamma-tileshader.js leave out: glerse (a submodule), and tileshader/gm_raster.wasm (see tileshader/build.sh). For Node.js, also tileshader/node.js
 import fs from 'fs'
 
 const read = name => {
@@ -23,7 +23,10 @@ const PARTS = {
 	glerse: names => inline('glerse/src/glerse.js', names),
 	wgsl: names => inline('glerse/src/glerse-wgsl.js', names),
 	tileshader: names => inline('glerse/src/glerse-tileshader.js', names),
+	node: names => inline('tileshader/node.js', names),
 	raster: () => `'${read('tileshader/gm_raster.wasm').toString('base64')}'`
 }
 // Replaces /*#part exports*/null, or '' for a string
-export const bundle = code => code.replace(/\/\*#(\w+) ?([\w,]*)\*\/(?:null|'')/g, (_, part, names) => PARTS[part](names))
+const fill = (code, node) => code.replace(/\/\*#(\w+) ?([\w,]*)\*\/(?:null|'')/g, (_, part, names) => part == 'node' && !node ? 'null' : PARTS[part](names))
+export const bundle = code => fill(code, false)
+export const bundleNode = code => fill(code, true)

@@ -1,6 +1,6 @@
 import { minify } from 'terser'
 import fs, { promises as fsa } from 'fs'
-import { bundle } from './bundle.js'
+import { bundle, bundleNode } from './bundle.js'
 
 const WATERMARK = `/** Gamma pre-release. See license at https://github.com/project-locus/gamma */\n`
 
@@ -57,7 +57,7 @@ const tersers = {
 			properties: { regex: new RegExp('^(?!' + Object.keys(propRenames).join('|')+')_') }
 		}
 	},
-	'webgpu.js': {
+	'gamma-webgpu.js': {
 		compress: { passes: 3 },
 		// _setv and _shp are named in code generated for eval() (see Shader())
 		mangle: { properties: { regex: /^_(?!_|setv$|shp$)/ } }
@@ -142,7 +142,7 @@ const unknownConstants = new Set()
 
 const preprocessors = {
 	__proto__: null,
-	'webgpu.js': bundle,
+	'gamma-webgpu.js': bundle,
 	'gamma-tileshader.js': bundle
 }
 
@@ -197,7 +197,7 @@ fs.writeFileSync('docs/monolith-global.d.ts', allDefsGlobal.trimEnd())
 const BACKENDS = {
 	__proto__: null,
 	'gamma.js': 'monolith',
-	'webgpu.js': 'monolith-webgpu',
+	'gamma-webgpu.js': 'monolith-webgpu',
 	'gamma-tileshader.js': 'monolith-tileshader'
 }
 const minified = {}
@@ -220,3 +220,10 @@ for(const p of pr) await p
 pr.length = 0
 const extensions = Object.keys(minified).filter(src => !(src in BACKENDS)).sort().map(src => minified[src]).join('')
 for(const src in BACKENDS) fs.writeFileSync(`min/${BACKENDS[src]}.min.js`, WATERMARK + minified[src] + extensions)
+// The software backend for Node.js. Of the extensions, only font.js works without a DOM
+const nodeCode = (await minify(bundleNode(fs.readFileSync('src/gamma-tileshader.js', 'utf8')), tersers['gamma-tileshader.js'])).code
+fs.writeFileSync('min/gamma-tileshader-node.min.js', WATERMARK + nodeCode)
+fs.writeFileSync('min/monolith-tileshader-node.min.js', WATERMARK + nodeCode + minified['font.js'])
+
+const DAY = Math.floor((Date.now() - Date.parse('2024-05-12'))/864e5)
+fs.writeFileSync('README.md', fs.readFileSync('README.md').toString().replace(/^Version: \d+\.\d+\.\d+$/m, 'Version: 0.' + Math.floor(DAY/7) + '.' + DAY%7))

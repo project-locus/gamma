@@ -4,6 +4,8 @@
 ;(function(){ 'use strict'
 // ---- Shared with gamma.js (keep in sync): globals, polyfills, Transform classes ----
 const $ = globalThis
+// Replacements for what only browsers have. Only in the Node.js version, see tileshader/node.js
+const node = /*#node Canvas,NodeWorker,hold,threads,loadImage,pixelsOf,fetchAny*/null
 Math.PI2 ??= Math.PI*2
 Math.HALF_SQRT3 ??= .8660254037844386
 Math.clamp ??= (v, m, M) => v<m?m:v>M?M:v
@@ -38,9 +40,11 @@ if(!('sin' in $)){
 	delete props[Symbol.toStringTag]
 	Object.defineProperties($, props)
 }
+// Bound, as the browser's throws if called as a method of something else
+const defaultFetch = node ? node.fetchAny : $.fetch.bind($)
 const imageBitmapOpts = {imageOrientation: 'flipY', premultiplyAlpha: 'premultiply'}
-const _resolveData = (val, cb, err) => typeof val == 'string' ?
-	fetch(val).then(a => a.blob()).then(val => createImageBitmap(val, imageBitmapOpts)).then(cb, err)
+const _resolveData = (val, cb, err) => node && (typeof val == 'string' || val instanceof Blob) ? node.loadImage(val).then(cb, err) : typeof val == 'string' ?
+	Gamma.fetch(val).then(a => a.blob()).then(val => createImageBitmap(val, imageBitmapOpts)).then(cb, err)
 	: val instanceof Blob ?
 		createImageBitmap(val, imageBitmapOpts).then(cb, err)
 		: cb(val)
@@ -989,7 +993,8 @@ const UPLOAD_PREMULTIPLY = 1, UPLOAD_FLOAT = 2, UPLOAD_TO = f => f+1<<8, READ_UN
 const offscreenBitmap = () => { try{ return !!new OffscreenCanvas(1, 1).getContext('bitmaprenderer') }catch{ return false } }
 const offscreen2d = () => { try{ return !!new OffscreenCanvas(1, 1).getContext('2d') }catch{ return false } }
 
-$.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
+const Gamma = $.Gamma = async (can = node ? new node.Canvas() : document.createElement('canvas'), $ = {}, flags = 15) => {
+if(node && !(can instanceof node.Canvas)) throw 'In Node.js, Gamma() makes the canvas: pass undefined, and use setSize()'
 // Only if the page is cross-origin isolated. Otherwise there is a single worker, see "Memory"
 const shared = typeof SharedArrayBuffer != 'undefined'
 if(!shared) console.warn('Gamma (WASM): no SharedArrayBuffer, so drawing is limited to a single thread. To use several, serve the page over HTTPS with the headers "Cross-Origin-Opener-Policy: same-origin" and "Cross-Origin-Embedder-Policy: require-corp"')
@@ -1118,10 +1123,11 @@ const submit = (show = null) => {
 	const n = cmds.length>>1, p = talloc(n*16)
 	for(let k = 0, j = p>>>2; k < n; k++) iarr[j++] = cmds[2*k], iarr[j++] = 0, iarr[j++] = 0, iarr[j++] = cmds[2*k+1]
 	cur.id = ++serial; cur.show = !!show
+	if(node && !queue.length) node.hold(workers, true)
 	queue.push(cur)
 	sendStructs()
 	wrote(chunkSent*4, (i-chunkSent)*4); chunkSent = i
-	const transfer = [], msg = {list: p, n, id: serial, pipes, show, outs: cur.outs.map(o => [o.p, o.n]), sync: takeWrites(transfer)}
+	const transfer = [], msg = {list: p, n, id: serial, pipes, show: node ? null : show, outs: cur.outs.map(o => [o.p, o.n]), sync: takeWrites(transfer)}
 	for(const w of workers) w.postMessage(msg, transfer)
 	cur = newList(); cmds = []; pre = []; pipes = []
 }
@@ -1131,25 +1137,27 @@ let lastDone = 0
 const poll = () => {
 	let done = shared ? Infinity : lastDone
 	if(shared) for(let k = 0; k < threads; k++) done = min(done, Atomics.load(iarr, (doneAt>>>2)+k))
-	while(queue.length && queue[0].id <= done){
+	if(!queue.length || queue[0].id > done) return
+	do{
 		const l = queue.shift()
 		for(const f of l.cbs) f()
 		for(const p of l.frees) release(p)
 		for(const p of l.chunks) if(pool.length < 64) pool.push(p); else release(p)
-	}
+	}while(queue.length && queue[0].id <= done)
+	if(node && !queue.length) node.hold(workers, false)
 }
 // f is called once everything so far is done
 const after = f => { submit(); if(queue.length) queue[queue.length-1].cbs.push(f); else queueMicrotask(f) }
-const threads = !shared ? 1 : Math.clamp(globalThis.Gamma.threads || (navigator.hardwareConcurrency||4)-1, 1, 32)|0
+const threads = !shared ? 1 : Math.clamp(globalThis.Gamma.threads || (node ? node.threads : navigator.hardwareConcurrency||4)-1, 1, 32)|0
 const stacks = malloc(threads*STACK), doneAt = malloc(threads*4), workers = []
 u8.fill(0, doneAt, doneAt+threads*4)
 
-const offscreen = typeof HTMLCanvasElement != 'undefined' && can instanceof HTMLCanvasElement && !!can.transferControlToOffscreen && offscreenBitmap()
-const surface = offscreen ? can.transferControlToOffscreen() : null, bitmapCtx = offscreen ? null : can.getContext('bitmaprenderer', {alpha: !!(flags&2)})
-if(!offscreen && !bitmapCtx) throw 'Could not create an ImageBitmapRenderingContext'
-const loads = new Map(), workerLoads = offscreen2d()
+const offscreen = !node && typeof HTMLCanvasElement != 'undefined' && can instanceof HTMLCanvasElement && !!can.transferControlToOffscreen && offscreenBitmap()
+const surface = offscreen ? can.transferControlToOffscreen() : null, bitmapCtx = offscreen || node ? null : can.getContext('bitmaprenderer', {alpha: !!(flags&2)})
+if(!offscreen && !bitmapCtx && !node) throw 'Could not create an ImageBitmapRenderingContext'
+const loads = new Map(), workerLoads = !node && offscreen2d()
 {
-	const url = URL.createObjectURL(new Blob([`(${workerMain})()`], {type: 'text/javascript'}))
+	const url = node ? '' : URL.createObjectURL(new Blob([`(${workerMain})()`], {type: 'text/javascript'}))
 	const fail = e => {
 		if(lost) return
 		lost = true
@@ -1158,14 +1166,15 @@ const loads = new Map(), workerLoads = offscreen2d()
 	}
 	try{
 		await Promise.all(Array.from({length: threads}, (_, me) => new Promise((r, j) => {
-			const w = new Worker(url)
+			const w = node ? new node.NodeWorker(workerMain) : new Worker(url)
 			workers.push(w)
 			w.onerror = e => { fail(e); j('Could not start a worker: ' + e.message) }
 			w.onmessageerror = fail
 			w.onmessage = () => { w.onmessage = onMessage; r() }
 			w.postMessage({raster, memory: shared ? memory : {initial: memory.buffer.byteLength/65536, maximum}, shared, me, n: threads, done: doneAt, stack: stacks+(me+1)*STACK|0, can: me ? null : surface, alpha: !!(flags&2)}, !me && surface ? [surface] : [])
 		})))
-	}finally{ URL.revokeObjectURL(url) }
+	}finally{ if(!node) URL.revokeObjectURL(url) }
+	if(node) node.hold(workers, false)
 }
 function onMessage({data: d}){
 	if(!d) return poll()
@@ -1408,6 +1417,7 @@ const mipmaps = t => { if(t.m > 1 && !t.f.int && !t.f.dep && !t.f.sten) cmd(CMD_
 // premultiplied if made with Gamma.bitmapOpts, unless its properties `premultiply` or `flipY` say otherwise. Others are flipped and premultiplied
 let can2d = null
 const pixelsOf = (img, w, h) => {
+	if(node) return node.pixelsOf(img, w, h)
 	if(typeof ImageData != 'undefined' && img instanceof ImageData) return img.data
 	can2d ??= (typeof document != 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1)).getContext('2d', {willReadFrequently: true})
 	const c = can2d.canvas
@@ -1546,7 +1556,8 @@ class Tex{
 			const cbs = t.src; t.src = null
 			for(let i = 1; i < cbs.length; i += 3) cbs[i]?.(cbs[i+1])
 		}
-		if(workerLoads && src.every(s => typeof s == 'string' || s instanceof Blob)){
+		// Workers can't call a Gamma.fetch that was overwritten
+		if(workerLoads && src.every(s => typeof s == 'string' ? globalThis.Gamma.fetch == defaultFetch : s instanceof Blob)){
 			// Decoded by a worker, straight into the memory that the upload reads
 			let p = 0, w = 0, h = 0
 			const id = ++loadId, opts = {...imageBitmapOpts}
@@ -2575,15 +2586,17 @@ $.wait = () => new Promise(after)
 const mainTarget = newTarget()
 mainTarget.main = true; mainTarget.s = {s: 0}
 const ctx = $.ctx = new Drw2D(mainTarget)
-// Show the canvas: a worker reads it back, top row first, and makes an ImageBitmap
+// Show the canvas: a worker reads it back, top row first, and makes an ImageBitmap. In Node.js, the canvas gets a copy of the pixels
 const present = () => {
 	if(!dirty) return
-	dirty = false
 	const {w, h} = mainTarget
-	if(!w || !h) return submit()
+	if(!w || !h) return dirty = false, submit()
 	const p = malloc(w*h*4)
 	cmd(CMD_READ, words(mainT.p, 0, 4, 0, 0, 0, w, h, 1, p+(h-1)*w*4, w*-4, 0, 4, flags&2 ? READ_UNPREMULTIPLY : 0))
+	// Not before: this can draw what is left of the batch, and that is shown now
+	dirty = false
 	free(p)
+	if(node) cur.cbs.push(() => can._show(new Uint8ClampedArray(u8.slice(p, p+w*h*4).buffer), w, h))
 	submit([p, w, h])
 	if(flags&8) clearMain()
 }
@@ -2594,6 +2607,8 @@ const touch = () => {
 	if(!inLoop) requestAnimationFrame(present)
 }
 let inLoop = false
+// In loop(), the frame is finished first
+if(node) can._sync = f => { const g = () => { draw(); present(); after(f) }; inLoop ? queueMicrotask(g) : g() }
 $.setSize = (w = 0, h = 0) => {
 	draw()
 	const t = mainTarget
@@ -2642,10 +2657,13 @@ $.loop = render => {
 	return $
 }
 return $}
-Object.assign($.Gamma, {
+Object.assign(Gamma, {
 	bitmapOpts: imageBitmapOpts,
+	fetch: defaultFetch,
 	STENCIL: 1, ALPHA_CHANNEL: 2, AUTO_CLEAR_BUFFER: 8, MSAA: 16,
 	// Number of workers, if memory can be shared (otherwise 1). 0: one less than the number of CPU threads
 	threads: 0
 })
+// decodeImage: function from the bytes of an image that isn't a PNG to {width, height, data}, or a promise of it
+if(node) Gamma.decodeImage = null
 })(globalThis)

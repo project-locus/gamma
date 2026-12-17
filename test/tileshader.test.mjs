@@ -31,7 +31,7 @@ for (const isolated of [true, false]) test(`scenes look the same as with WebGL${
   checkLogs(c, isolated)
 })
 
-for (const [name, file, isolated = true] of [['gamma', 'src/gamma.js'], ['gamma', 'min/gamma.min.js'], ['webgpu', 'src/webgpu.js'], ['webgpu', 'min/webgpu.min.js'], ['wasm', 'src/gamma-tileshader.js'], ['wasm', 'min/gamma-tileshader.min.js'], ['wasm', 'src/gamma-tileshader.js', false], ['wasm', 'min/gamma-tileshader.min.js', false]])
+for (const [name, file, isolated = true] of [['gamma', 'src/gamma.js'], ['gamma', 'min/gamma.min.js'], ['webgpu', 'src/gamma-webgpu.js'], ['webgpu', 'min/gamma-webgpu.min.js'], ['wasm', 'src/gamma-tileshader.js'], ['wasm', 'min/gamma-tileshader.min.js'], ['wasm', 'src/gamma-tileshader.js', false], ['wasm', 'min/gamma-tileshader.min.js', false]])
   test(`bugs that were fixed: ${file}${isolated ? '' : ', without shared memory'}`, options, async t => {
     const c = await open(t, undefined, { isolated }), unsupported = name == 'webgpu' && !await c.evaluate('navigator.gpu?.requestAdapter().then(a => !!a) ?? false')
     if (unsupported) return t.skip('no WebGPU')
@@ -64,6 +64,9 @@ for (const isolated of [true, false]) for (const mode of ['offscreen', 'fallback
   // Without an alpha channel, the canvas is black
   await c.evaluate('start(0).then(() => { scene(); $.flush(); return frames(8) })')
   close(await shot(), [R, [0, 0, 127], K, K, W])
+  // Without flush(), after something else was already due to be shown
+  await c.evaluate('start(2|8).then(() => { scene(); return frames(8) })')
+  close(await shot(), [R, [127, 127, 255], W, W, W])
   // loop() with a canvas that's cleared for every frame
   await c.evaluate(`start(2|8).then(() => { globalThis.n = 0; $.loop(() => { n++; $.ctx.drawRect(n&1 ? 0 : .5, 0, .5, .5, $.vec4(1, 0, 0, 1)); if(n > 20) $.ctx.drawRect(0, .5, 1, .5, $.vec4(0, 0, 0, 1)) }); return frames(60) })`)
   const p = await shot()

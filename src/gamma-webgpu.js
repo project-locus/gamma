@@ -918,7 +918,7 @@ const toBitmap = val => {
 	return createImageBitmap(val, imageBitmapOpts).then(b => Object.assign(b, {premultiply, flipY}))
 }
 const _resolveData = (val, cb, err) => typeof val == 'string' ?
-	fetch(val).then(a => a.blob()).then(toBitmap).then(cb, err)
+	Gamma.fetch(val).then(a => a.blob()).then(toBitmap).then(cb, err)
 	: val instanceof Blob ?
 		toBitmap(val).then(cb, err)
 		: cb(val)
@@ -946,7 +946,7 @@ const loadGlerse = () => {
 	const { define, parse, builtins } = /*#glerse define,parse,builtins*/null, { toWGSL } = /*#wgsl toWGSL*/null
 	return { define, parse, builtins, toWGSL }
 }
-$.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
+const Gamma = $.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
 if(!navigator.gpu) throw 'WebGPU is not supported'
 const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'})
 if(!adapter) throw 'No WebGPU adapter available'
@@ -3250,7 +3250,9 @@ $.loop = render => {
 	return $
 }
 return $}
-Object.assign($.Gamma, {
+Object.assign(Gamma, {
 	bitmapOpts: imageBitmapOpts,
+	// Bound, as the browser's throws if called as a method of something else
+	fetch: $.fetch.bind($),
 	STENCIL: 1, ALPHA_CHANNEL: 2, AUTO_CLEAR_BUFFER: 8, MSAA: 16
 })})()

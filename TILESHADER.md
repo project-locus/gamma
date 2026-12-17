@@ -2,7 +2,7 @@
 
 A backend for Gamma that draws without WebGL or WebGPU. Sprites are rasterised by C code (`tileshader/gm_raster.c`, `tileshader/gm_work.c`) in WebAssembly, with a pool of workers, and shaders are compiled to WebAssembly SIMD by glerse's tile shader backend.
 
-Load `min/gamma-tileshader.min.js` (90 KB gzipped) instead of `gamma.js` or `webgpu.js`, never together. It defines the same `Gamma`, and the extensions (`input.js`, `font.js`, `gui.js`, `utils.js`) work on top of it as usual. `min/monolith-tileshader.min.js` includes them:
+Load `min/gamma-tileshader.min.js` (90 KB gzipped) instead of `gamma.js` or `gamma-webgpu.js`, never together. It defines the same `Gamma`, and the extensions (`input.js`, `font.js`, `gui.js`, `utils.js`) work on top of it as usual. `min/monolith-tileshader.min.js` includes them:
 
 ```js
 await Gamma(canvas, globalThis, Gamma.ALPHA_CHANNEL)
@@ -22,6 +22,36 @@ Cross-Origin-Embedder-Policy: require-corp
 Without them everything still works, but with a single worker, so drawing is slower, and `Gamma()` logs a warning. `$.gl.shared` tells which it is.
 
 A Content Security Policy must allow `worker-src blob:` and `script-src 'wasm-unsafe-eval' 'unsafe-eval'` (Gamma generates code).
+
+## Node.js
+
+`min/gamma-tileshader-node.min.js` is the same backend for Node.js (20.16, 22.3 or later), drawing without a window. It has no dependencies, and `import` and `require()` both work. `min/monolith-tileshader-node.min.js` also includes `font.js`. The other extensions need a DOM.
+
+```js
+import fs from 'node:fs'
+import './min/monolith-tileshader-node.min.js'
+await Gamma(undefined, globalThis)
+setSize(800, 600)
+const cat = await Texture.from('cat.png')
+ctx.drawRect(0, 0, .5, .5, cat)
+const png = await canvas.convertToBlob()
+fs.writeFileSync('out.png', Buffer.from(await png.arrayBuffer()))
+```
+
+- `Gamma()` makes the canvas, so pass `undefined` for it. `canvas.getImageData()` resolves to `{width, height, data}`, with RGBA pixels like those of an `ImageData`. `canvas.convertToBlob()` and `canvas.toBlob(callback)` make a PNG. All of them include what was just drawn, or the whole frame if called in `loop()`.
+- Like in a browser, the canvas is cleared once it was shown (which these functions do) if it has the flag `Gamma.AUTO_CLEAR_BUFFER`, as it has by default.
+- `canvas.onframe = ({width, height, data}) => {}` is called for every frame shown, e.g. to pipe them to a video encoder. Don't change `data`.
+- `loop()` runs 60 times per second, with a `requestAnimationFrame()` that is added to `globalThis` if missing. `cancelAnimationFrame($.rafId)` stops it. To draw frames as fast as possible, don't use `loop()`: draw, `await canvas.getImageData()`, call `ctx.reset()`, and repeat.
+- Images and fonts are loaded with `Gamma.fetch`, which can be overwritten. Here, its default also takes paths (relative to the current directory) and `file:` URLs. Images can be `Blob`s too, and anything with `{width, height, data}` works as an image too. Only PNG is supported, unless `Gamma.decodeImage` is set to a function from the bytes of any other image to `{width, height, data}` (or a promise of it), with RGBA pixels:
+
+```js
+Gamma.decodeImage = async bytes => {
+	const {data, info} = await sharp(bytes).ensureAlpha().raw().toBuffer({resolveWithObject: true})
+	return {data, width: info.width, height: info.height}
+}
+```
+
+The process exits once there is nothing left to do, as the workers don't keep it alive.
 
 ## How it works
 
@@ -52,11 +82,12 @@ node build.js         # min/
 node test/serve.mjs   # http://localhost:8080/?tileshader&example=3d runs the examples. Leave out tileshader to compare
 ```
 
-`src/gamma-tileshader.js` is not complete: `bundle.js` adds `gm_raster.wasm` and the shader compiler. Parts of it are marked as shared with `gamma.js` and must be kept in sync. The compiler is [glerse](https://github.com/BlobTheKat/glerse), a git submodule in `glerse/`. It compiles shaders to the `gm_pipeline` of its `src/gm_raster.h`, which the C code includes from there.
+`src/gamma-tileshader.js` is not complete: `bundle.js` adds `gm_raster.wasm` and the shader compiler, and for the Node.js version `tileshader/node.js`, which replaces what only browsers have. Parts of it are marked as shared with `gamma.js` and must be kept in sync. The compiler is [glerse](https://github.com/BlobTheKat/glerse), a git submodule in `glerse/`. It compiles shaders to the `gm_pipeline` of its `src/gm_raster.h`, which the C code includes from there.
 
 ## Tests
 
 ```sh
 node --test test/gm_raster.test.mjs    # the rasteriser. BENCH=1 prints timings
+node --test test/node.test.mjs         # the Node.js version
 node --test test/tileshader.test.mjs   # the backend in headless Chrome, compared with gamma.js. CHROME is the path of the browser
 ```

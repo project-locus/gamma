@@ -7,7 +7,7 @@ declare global{
 	/**
 	 * Create a Gamma instance on a canvas. Resolves once it is ready (rejects if the backend is unavailable)
 	 * 
-	 * Two interchangeable backends define this function: `gamma.js` (WebGL2) and `webgpu.js` (WebGPU, experimental, see BROKEN.md). Load exactly one of them. Shaders are GLSL with either: the WebGPU backend translates them to WGSL
+	 * Two interchangeable backends define this function: `gamma.js` (WebGL2) and `gamma-webgpu.js` (WebGPU, experimental, see BROKEN.md). Load exactly one of them. Shaders are GLSL with either: the WebGPU backend translates them to WGSL
 	 * @param o Object to put the instance's members on, e.g `globalThis`. Default: a new object
 	 */
 	function Gamma(canvas?: HTMLCanvasElement, _?: undefined, flags?: number): Promise<GammaInstance>
@@ -17,6 +17,15 @@ declare global{
 		 * Options used internally for createImageBitmap(). Do not modify this unless you absolutely know what you are doing
 		 */
 		const bitmapOpts: ImageBitmapOptions
+		/**
+		 * Used for everything Gamma loads by URL, such as textures and fonts. By default, this is the global `fetch` (under Node.js, it also takes file paths and `file:` URLs)
+		 * 
+		 * Can be overwritten, e.g. to add headers, cache, or load from an archive. It is called with a URL string and must resolve to a `Response`, or an object with `blob()`, `json()` and `url` (which the textures of a font are relative to). Under Node.js, textures use `ok`, `status` and `arrayBuffer()` instead of `blob()`
+		 * @example
+		 * const {fetch} = Gamma
+		 * Gamma.fetch = url => fetch(url, {headers: {Authorization: token}})
+		 */
+		let fetch: (url: string) => Promise<Response>
 		/**
 		 * Allocate a stencil buffer for IF_SET/IF_UNSET/SET/UNSET functionality. When this flag is disabled, the stencil buffer will not be allocated and will behave as if it is always 0.
 		 */
@@ -472,7 +481,7 @@ namespace GammaInstance{
 	 * @param mipmaps Number of mipmaps to allocate. Default: 1 (_"no mipmaps"_)
 	 */
 	function Texture(width: number, height: number, layers?: number, options?: number, format?: Formats, mipmaps?: number): Texture
-	/** An image source from which to populate a Texture object. String values indicate a url that is `fetch()`ed on-demand */
+	/** An image source from which to populate a Texture object. String values indicate a url that is loaded on-demand with `Gamma.fetch()` */
 	type ImageSource = string | ImageBitmap | Blob | ImageBitmapSource
 
 	namespace Texture{

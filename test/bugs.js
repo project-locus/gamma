@@ -12,6 +12,15 @@ const vertexSize = async ($, t) => {
 	return out
 }
 const bugs = {
+	'Gamma.fetch can be overwritten': async $ => {
+		const url = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', {fetch} = Gamma, urls = []
+		const a = await px(await $.Texture.from(url))
+		Gamma.fetch = u => { urls.push(u); return fetch(url) }
+		try{
+			const b = await px(await $.Texture.from('custom:x'))
+			return [[a, red], [b, red], [[urls.length, +(urls[0] == 'custom:x')], [1, 1]]]
+		}finally{ Gamma.fetch = fetch }
+	},
 	'integer textures: every param and uniform type': async $ => {
 		const out = [], t = $.Texture(1, 1, 1, 0, $.Formats.RGBA8).pasteData(new Uint8Array([10, 20, 30, 40])), want = [10, 20, 30, 40], flat = {x: 10, y: 20, z: 30, w: 40}
 		for(const T of ['UTEXTURE', 'ITEXTURE', 'UCOLOR', 'ICOLOR']) for(const kind of ['params', 'uniforms']) for(const v of T.endsWith('COLOR') ? [t, flat] : [t]) for(const mixed of [false, true]){

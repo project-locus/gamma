@@ -170,7 +170,7 @@ declare global{
 	 * @param mipmaps Number of mipmaps to allocate. Default: 1 (_"no mipmaps"_)
 	 */
 	function Texture(width: number, height: number, layers?: number, options?: number, format?: Formats, mipmaps?: number): Texture
-	/** An image source from which to populate a Texture object. String values indicate a url that is `fetch()`ed on-demand */
+	/** An image source from which to populate a Texture object. String values indicate a url that is loaded on-demand with `Gamma.fetch()` */
 	type ImageSource = string | ImageBitmap | Blob | ImageBitmapSource
 
 	namespace Texture{

@@ -1071,7 +1071,7 @@ $.Shader.sdf = (src, o={}) => {
 			const k = this.get(a*16777216+b)
 			return typeof k == 'number' ? k : 0
 		}
-		chlumsky(src, atlas = 'atlas.png', fixes = $.Font.defaultFixes){ if(src.endsWith('/')) src += 'index.json'; fetch(src).then(a => (src=a.url,a.json())).then(d => {
+		chlumsky(src, atlas = 'atlas.png', fixes = $.Font.defaultFixes){ if(src.endsWith('/')) src += 'index.json'; Gamma.fetch(src).then(a => (src=a.url,a.json())).then(d => {
 			const {atlas:{distanceRange,size,width,height},metrics:{ascender,descender},glyphs,kerning} = d
 			const type = d.atlas.type.toLowerCase()
 			this.rangeFactor = distanceRange/size
@@ -1086,7 +1086,7 @@ $.Shader.sdf = (src, o={}) => {
 			fixes?.(this)
 			img.ready ? this.done() : img.then(() => this.done())
 		}, this.error.bind(this)); return this}
-		bmfont(src, baselineOffset=0, fixes = $.Font.defaultFixes){ fetch(src).then(a => (src=a.url,a.json())).then(d => {
+		bmfont(src, baselineOffset=0, fixes = $.Font.defaultFixes){ Gamma.fetch(src).then(a => (src=a.url,a.json())).then(d => {
 			const {chars,distanceField:df,pages,common:{base,lineHeight:sc,scaleW,scaleH},kernings} = d
 			const s = 1/d.info.size
 			this.rangeFactor = df.distanceRange/sc

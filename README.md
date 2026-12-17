@@ -19,7 +19,7 @@ Gamma has two primary goals to set itself apart from existing graphics/multimedi
 <canvas id="canvas"></canvas>
 <script type="module">
 	// WebGL2. For the experimental WebGPU backend, use monolith-webgpu.min.js instead
-	// To draw on the CPU, use monolith-tileshader.min.js instead (see TILESHADER.md)
+	// To draw on the CPU, use monolith-tileshader.min.js instead (see TILESHADER.md, also for Node.js)
 	import "path/to/gamma/min/monolith.min.js"
 	// Load and import Gamma globally
 	await Gamma(document.getElementById('canvas'), globalThis)
@@ -54,7 +54,7 @@ Gamma has two primary goals to set itself apart from existing graphics/multimedi
 
 # Status
 
-Version: 0.134.5
+Version: 0.135.4
 
 Gamma is well into development, with approximately 6,000 lines of code and a 160KB minified build, however, many key features are yet to be implemented. Keep an eye out!
 

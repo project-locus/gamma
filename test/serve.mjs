@@ -1,5 +1,5 @@
 // Serves Gamma with the headers that SharedArrayBuffer needs: node test/serve.mjs [port]
-// src/webgpu.js and src/gamma-tileshader.js are served complete, as they are in the bundles but not minified
+// src/gamma-webgpu.js and src/gamma-tileshader.js are served complete, as they are in the bundles but not minified
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -15,7 +15,7 @@ export const serve = (port = 0, isolated = true) => new Promise((resolve, reject
     if (file.endsWith(path.sep)) file += 'index.html'
     if (!file.startsWith(ROOT + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return r.writeHead(404, headers).end()
     r.writeHead(200, { ...headers, 'cache-control': 'no-cache', 'content-type': TYPES[path.extname(file).slice(1)] || 'application/octet-stream' })
-    if (['webgpu.js', 'gamma-tileshader.js'].some(f => file == path.join(ROOT, 'src', f))) return r.end(bundle(fs.readFileSync(file, 'utf8')))
+    if (['gamma-webgpu.js', 'gamma-tileshader.js'].some(f => file == path.join(ROOT, 'src', f))) return r.end(bundle(fs.readFileSync(file, 'utf8')))
     fs.createReadStream(file).pipe(r)
   })
   server.once('error', reject)
