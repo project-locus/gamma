@@ -1,0 +1,3 @@
+[submodule "glerse"]
+	path = glerse
+	url = https://github.com/BlobTheKat/glerse.git

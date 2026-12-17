@@ -2,7 +2,7 @@
 
 title = 'Snake game'
 
-const src = loader(import.meta)
+const src = resolver(import.meta)
 
 const bg = await Texture.from(src`./mountains.jpeg`)
 
@@ -103,6 +103,7 @@ render = () => {
 	const scale = max(w / bg.width, h / bg.height)
 	ctx.drawRect(-.5 * bg.width * scale, -.5 * bg.height * scale, bg.width * scale, bg.height * scale, bg, vec4(.35))
 	elasticWheel += ictx.wheel.y
+	ictx.wheel.y = 0
 	if(abs(elasticWheel) > .01){
 		cam.z *= .995**(elasticWheel*dt)
 		elasticWheel *= .05**dt

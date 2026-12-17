@@ -1,6 +1,6 @@
 # WebGPU backend: what's broken
 
-`src/webgpu.js` is an **experimental** WebGPU backend that replaces `src/gamma.js`. This file lists where it doesn't behave as `docs/gamma-global.d.ts` specifies. Anything that is emulated and behaves the same isn't listed.
+`src/webgpu.js` is an **experimental** WebGPU backend that replaces `src/gamma.js`. It's not complete by itself: `bundle.js` adds [glerse](https://github.com/BlobTheKat/glerse), a git submodule, when building `min/` or serving with `test/serve.mjs`. This file lists where it doesn't behave as `docs/gamma-global.d.ts` specifies. Anything that is emulated and behaves the same isn't listed.
 
 Status: tested only against a mocked GPUDevice in Node. The generated WGSL, including GLSL translations, has not been compiled by a real implementation.
 

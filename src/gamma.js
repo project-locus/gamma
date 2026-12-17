@@ -900,6 +900,7 @@ const slowFreshTargets = navigator.maxTouchPoints>1 && /iPhone|iPad|iPod|Macinto
 $.Gamma = async (can = document.createElement('canvas'), $ = {}, flags = 15) => {
 $.flags = flags
 /** @type WebGL2RenderingContext */
+$.backend = 'webgl2'
 const gl = $.gl = ($.canvas = can).getContext('webgl2', {preserveDrawingBuffer: !(flags&8), antialias: flags&16, depth: false, premultipliedAlpha: true, stencil: flags&1, alpha: flags&2})
 gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
 gl.stencilMask(1)

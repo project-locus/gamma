@@ -8,8 +8,8 @@
 </head>
 <body>
 <!--script src="./glpatch.js"></script-->
-<!-- The bundle (min/monolith.min.js, or min/monolith-webgpu.min.js with ?webgpu) is loaded by the script below.
-To use the sources instead, load src/gamma.js OR src/webgpu.js (never both), then:
+<!-- The bundle (min/monolith.min.js, min/monolith-webgpu.min.js with ?webgpu, or min/monolith-tileshader.min.js with ?tileshader) is loaded by the script below.
+To use the sources instead, load one of src/gamma.js, src/webgpu.js or src/gamma-tileshader.js (the last two only work through test/serve.mjs, which completes them), then:
 <script src="src/input.js"></script>
 <script src="src/font.js"></script>
 <script src="src/gui.js"></script>
@@ -18,12 +18,14 @@ To use the sources instead, load src/gamma.js OR src/webgpu.js (never both), the
 	const params = new URLSearchParams(location.search)
 	// ?webgpu: use the experimental WebGPU backend (see WEBGPU_BROKEN.md)
 	const webgpu = params.has('webgpu')
+	// ?tileshader: draw on the CPU (see TILESHADER.md). Needs the headers that test/serve.mjs sends
+	const tileshader = params.has('tileshader')
 	// ?example=name: which of examples/ to run
 	let example = params.get('example')
 	if(!['3d', 'gui', 'msaa', 'snake', 'text_spiral', 'textarea'].includes(example)) example = 'gui'
 	await new Promise((r, j) => {
 		const s = document.createElement('script')
-		s.src = webgpu ? 'min/monolith-webgpu.min.js' : 'min/monolith.min.js'
+		s.src = webgpu ? 'min/monolith-webgpu.min.js' : tileshader ? 'min/monolith-tileshader.min.js' : 'min/monolith.min.js'
 		s.onload = r; s.onerror = j
 		document.head.append(s)
 	})
@@ -31,7 +33,7 @@ To use the sources instead, load src/gamma.js OR src/webgpu.js (never both), the
 	let ow = 0, oh = 0
 	$.render = null
 	$.ctxSupersample = 1
-	await Gamma(undefined, $, 31).catch(e => { document.body.textContent = (webgpu ? 'WebGPU' : 'WebGL2') + ' unavailable: ' + e; throw e })
+	await Gamma(undefined, $, 31).catch(e => { document.body.textContent = (webgpu ? 'WebGPU' : tileshader ? 'Software renderer' : 'WebGL2') + ' unavailable: ' + e; throw e })
 	$.loop(() => {
 		const px = devicePixelRatio * ctxSupersample
 		const w = innerWidth, h = innerHeight
@@ -47,7 +49,7 @@ To use the sources instead, load src/gamma.js OR src/webgpu.js (never both), the
 		document.body.textContent = (webgpu ? 'WebGPU device' : 'WebGL2 context') + ' lost :('
 		document.body.style = 'color:white;background:#000;text-align:center;line-height:90vh;font-size:32px;font-family:monospace;cursor:normal;'+unint
 	}
-	if(!$.gl && !$.wgpu) throw $.glLost(), 'Please reload app'
+	if(!$.gl) throw $.glLost(), 'Please reload app'
 	document.body.replaceWith($.canvas)
 	requestAnimationFrame(() => $.canvas.focus())
 	Gamma.input($)

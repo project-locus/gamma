@@ -1,5 +1,6 @@
 import { minify } from 'terser'
 import fs, { promises as fsa } from 'fs'
+import { bundle } from './bundle.js'
 
 const WATERMARK = `/** Gamma pre-release. See license at https://github.com/project-locus/gamma */\n`
 
@@ -60,7 +61,8 @@ const tersers = {
 		compress: { passes: 3 },
 		// _setv and _shp are named in code generated for eval() (see Shader())
 		mangle: { properties: { regex: /^_(?!_|setv$|shp$)/ } }
-	}
+	},
+	'gamma-tileshader.js': { compress: { passes: 2 } }
 }, defaultTerser = {}
 
 const glConstants = {
@@ -138,6 +140,12 @@ const glConstants = {
 }
 const unknownConstants = new Set()
 
+const preprocessors = {
+	__proto__: null,
+	'webgpu.js': bundle,
+	'gamma-tileshader.js': bundle
+}
+
 const postprocessors = {
 	__proto__: null,
 	'gamma.js': code =>
@@ -185,8 +193,13 @@ for(const p of pr) await p
 pr.length = 0
 fs.writeFileSync('docs/monolith.d.ts', allDefs.trimEnd())
 fs.writeFileSync('docs/monolith-global.d.ts', allDefsGlobal.trimEnd())
-// gamma.js and webgpu.js are interchangeable backends (both define Gamma): each bundle has one of them, followed by the extensions
-const BACKENDS = ['gamma.js', 'webgpu.js']
+// These are interchangeable backends (all define Gamma): each bundle has one of them, followed by the extensions
+const BACKENDS = {
+	__proto__: null,
+	'gamma.js': 'monolith',
+	'webgpu.js': 'monolith-webgpu',
+	'gamma-tileshader.js': 'monolith-tileshader'
+}
 const minified = {}
 for(const src of fs.readdirSync('min')) pr.push(fsa.unlink('min/'+src).catch(_=>null))
 for(const p of pr) await p
@@ -194,7 +207,7 @@ pr.length = 0
 for(const src of fs.readdirSync('src').sort()){
 	if(!src.endsWith('.js')) continue
 	pr.push(fsa.readFile('src/'+src)
-		.then(code => minify(code+'', tersers[src] ?? defaultTerser))
+		.then(code => minify(preprocessors[src]?.(code+'') ?? code+'', tersers[src] ?? defaultTerser))
 		.then(res => {
 			let {code} = res
 			const fn = postprocessors[src] ?? null
@@ -205,6 +218,5 @@ for(const src of fs.readdirSync('src').sort()){
 }
 for(const p of pr) await p
 pr.length = 0
-const extensions = Object.keys(minified).filter(src => !BACKENDS.includes(src)).sort().map(src => minified[src]).join('')
-fs.writeFileSync('min/monolith.min.js', WATERMARK + minified['gamma.js'] + extensions)
-fs.writeFileSync('min/monolith-webgpu.min.js', WATERMARK + minified['webgpu.js'] + extensions)
+const extensions = Object.keys(minified).filter(src => !(src in BACKENDS)).sort().map(src => minified[src]).join('')
+for(const src in BACKENDS) fs.writeFileSync(`min/${BACKENDS[src]}.min.js`, WATERMARK + minified[src] + extensions)

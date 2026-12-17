@@ -309,13 +309,13 @@ namespace GammaInstance{
 	 */
 	const canvas: HTMLCanvasElement
 	/**
-	 * The backing WebGL2 context for this canvas (`undefined` with the WebGPU backend)
+	 * The backend type used by this gamma implementation, such as `webgl2` or `webgpu` or `software-tileshader`
 	 */
-	const gl: WebGL2RenderingContext | undefined
+	const backend: string
 	/**
-	 * The backing WebGPU context for this canvas (`undefined` with the WebGL backend)
+	 * The backend context for this canvas, such as a `WebGL2RenderingContext` or `GPUDevice`
 	 */
-	const wgpu: GPUDevice | undefined
+	const gl: any
 
 	type vec2 = { x: number, y: number }
 	/**

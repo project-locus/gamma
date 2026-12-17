@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><body style="margin:0;background:#fff">
+<script>
+const q = new URLSearchParams(location.search)
+// Without this, the bitmaps are posted to the main thread
+if(q.has('fallback')) delete HTMLCanvasElement.prototype.transferControlToOffscreen
+document.write(`<script src="../${q.has('min') ? 'min/gamma-tileshader.min' : 'src/gamma-tileshader'}.js"><\/script>`)
+</script>
+<script>
+// A canvas in the top left corner of the page, once for each combination of flags
+const start = async (flags, w = 100, h = 60) => {
+	document.querySelector('canvas')?.remove()
+	const c = document.createElement('canvas')
+	c.width = w; c.height = h; c.style.cssText = 'position:absolute;left:0;top:0'
+	document.body.append(c)
+	globalThis.$ = await Gamma(c, {}, flags)
+	$.setSize(w, h)
+}
+const frames = n => new Promise(r => requestAnimationFrame(function f(){ n-- ? requestAnimationFrame(f) : r() }))
+// Red bottom left quarter, half transparent blue in the top right
+const scene = () => {
+	$.ctx.drawRect(0, 0, .5, .5, $.vec4(1, 0, 0, 1))
+	$.ctx.drawRect(.5, .5, .5, .5, $.vec4(0, 0, .5, .5))
+}
+// Pixels of a PNG as base64
+const pixels = async (png, at) => {
+	const b = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), g = new OffscreenCanvas(b.width, b.height).getContext('2d')
+	g.drawImage(b, 0, 0)
+	return at.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3))
+}
+</script>
+</body></html>
