@@ -21,6 +21,8 @@
  *   5. Interpolation planes come from the unclipped triangle in homogeneous
  *      form (value/w and 1/w are linear in screen space), so clipping never
  *      touches attributes and no per-vertex divide is needed.
+ *   6. Consecutive triangles with bit-identical planes and no shared pixel
+ *      (such as the two halves of a quad) are drawn by one pipeline call.
  *
  * Lines and points (1 px: Gamma has no width or size) are clipped against
  * the same planes (Liang-Barsky for lines), then drawn by raster_line() and
@@ -552,15 +554,39 @@ AI void draw_lines(const ctx *c, const gm_draw *d, uint32_t start, uint32_t cnt,
 	}
 }
 
+/* Whether n planes have the same bits */
+typedef uint32_t __attribute__((may_alias)) word;
+static inline int same_planes(const gm_plane *a, const gm_plane *b, uint32_t n){
+	const word *x = (const word *)a, *y = (const word *)b;
+	for(uint32_t i = 0; i < 3*n; i++) if(x[i] != y[i]) return 0;
+	return 1;
+}
+static inline int overlaps(const uint64_t *a, const uint64_t *b){
+	uint64_t any = 0;
+	for(unsigned q = 0; q < GM_TILE_QUADS; q++) any |= a[q] & b[q];
+	return any != 0;
+}
+
 AI void draw_triangles(const ctx *c, const gm_draw *d, uint32_t start, uint32_t cnt, const xform *x, gm_frag *frag, gm_plane *pl, const int P){
 	const gm_geometry *g = d->geo;
-	const uint32_t prim = g->type & GM_PRIM_MASK, dims = g->dims;
+	const uint32_t prim = g->type & GM_PRIM_MASK, dims = g->dims, np = dims + g->n_attrs;
 	const int z_ok = dims == 3;
 	/* Merging needs pos to be a function of screen position, so 2D vertices only */
 	const int merge = !z_ok && (g->flags & GM_GEO_DISJOINT) && g->n_attrs == 0;
 	const uint32_t ntri = prim == GM_TRIANGLES ? cnt / 3 : cnt >= 3 ? cnt - 2 : 0;
 	gm_mask mask;
 	edge e[3];
+	/*
+	 * Otherwise, consecutive triangles with bit-identical planes, inv_w and
+	 * facing, that share no pixel, are drawn by one call: the two halves of a
+	 * quad, or any flat surface whose attributes are linear across it. Each
+	 * pixel gets exactly the inputs it would get from its own call, and the
+	 * order of disjoint pixels doesn't matter, so the result is the same.
+	 * acc holds their coverage, and pl, frag->inv_w and frag->front their inputs.
+	 */
+	gm_mask acc;
+	gm_plane npl[3 + GM_MAX_ATTRS], niw = frag->inv_w;
+	int pending = 0;
 
 	if(merge){
 		if(!matrix_planes(x, c, frag, pl, P)) return;
@@ -596,7 +622,7 @@ AI void draw_triangles(const ctx *c, const gm_draw *d, uint32_t start, uint32_t 
 		const int ccw = area > 0;
 		if((g->type & GM_CW_ONLY) && ccw) continue;
 		if((g->type & GM_CCW_ONLY) && !ccw) continue;
-		frag->front = ccw;
+		if(merge) frag->front = ccw;
 
 		if(!merge) clear_fine(mask.fine);
 		const fx2 f0 = { to_fx(pp[0].x), to_fx(pp[0].y) };
@@ -626,14 +652,25 @@ AI void draw_triangles(const ctx *c, const gm_draw *d, uint32_t start, uint32_t 
 
 		basis b;
 		if(!tri_basis(hv, c->ox, c->oy, &b, P)) continue;
-		if(P) frag->inv_w = plane_of(&b, 1, 1, 1);
-		for(uint32_t k = 0; k < dims; k++) pl[k] = plane_of(&b, vt[0][k], vt[1][k], vt[2][k]);
+		if(P) niw = plane_of(&b, 1, 1, 1);
+		for(uint32_t k = 0; k < dims; k++) npl[k] = plane_of(&b, vt[0][k], vt[1][k], vt[2][k]);
 		for(uint32_t k = 0; k < g->n_attrs; k++){
 			const uint32_t o = dims + k;
-			pl[o] = g->flat_mask >> k & 1 ? plane_bits(vt[2][o]) : plane_of(&b, vt[0][o], vt[1][o], vt[2][o]);
+			npl[o] = g->flat_mask >> k & 1 ? plane_bits(vt[2][o]) : plane_of(&b, vt[0][o], vt[1][o], vt[2][o]);
 		}
-		call(c, d, &mask, frag);
+		if(pending && frag->front == (uint32_t)ccw && (!P || same_planes(&niw, &frag->inv_w, 1))
+			&& same_planes(npl, pl, np) && !overlaps(acc.fine, mask.fine)){
+			for(unsigned q = 0; q < GM_TILE_QUADS; q++) acc.fine[q] |= mask.fine[q];
+			continue;
+		}
+		if(pending && finalize(&acc, 0)) call(c, d, &acc, frag);
+		pending = 1;
+		acc = mask;
+		frag->front = ccw;
+		frag->inv_w = niw;
+		for(uint32_t k = 0; k < np; k++) pl[k] = npl[k];
 	}
+	if(pending && finalize(&acc, 0)) call(c, d, &acc, frag);
 	if(merge && finalize(&mask, c->bound)) call(c, d, &mask, frag);
 }
 

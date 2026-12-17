@@ -363,6 +363,39 @@ void main(){ color = param0(pos) * param1; }`
     }
   })
 
+  for (const perspective of [false, true]) test(`triangles with the same planes in one call${perspective ? ', in perspective' : ''}`, async () => {
+    // A grid of triangles in the unit square, whose planes are all the same, so the rasteriser draws the ones that share no
+    // pixel with one call. Then the same triangle twice, which must be drawn twice, as it blends. Then a strip.
+    const r = await setup({ width: 150, height: 110, perspective, texture: { width: 64, height: 48, options: 3, texel: noise } }), start = r.mark(), N = 7
+    const geometry = (points, type) => {
+      const verts = r.alloc(points.length * 8), at = r.alloc(80)
+      points.forEach(([x, y], i) => r.f32(verts + 8 * i, x, y))
+      r.u32(at, verts, 2, 0, points.length, 2, type, 0, 0, 0, 0, 0); r.f32(at + 44, 0, 0, 0, 1, 1, 0)
+      return at
+    }
+    const grid = []
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const [x0, x1, y0, y1] = [i / N, (i + 1) / N, j / N, (j + 1) / N]
+      grid.push([[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]])
+    }
+    grid.push(grid[17], grid[17])
+    const strip = Array.from({ length: 2 * N + 2 }, (_, i) => [Math.floor(i / 2) / N, .3 + .4 * (i & 1)])
+    const matrix = [.1, .7, .15, .05, -.1, .8, ...perspective ? [1, .3, -.2] : []]
+    for (let k = 0; k < 6; k++) {
+      r.release(start)
+      const sprites = [{ matrix: matrix.map((m, i) => m + (i % 3 ? .01 * k : 0)), tint: [.5, .5, .5, .5] }], images = []
+      const whole = [[sprites, geometry(grid.flat(), 4)], [sprites, geometry(strip, 5)]]
+      // Each triangle on its own: one call each.
+      const apart = [...grid.map(t => [sprites, geometry(t, 4)]), ...strip.slice(2).map((_, i) => [sprites, geometry(i & 1 ? [strip[i + 1], strip[i], strip[i + 2]] : strip.slice(i, i + 3), 4)])]
+      for (const draws of [whole, apart]) {
+        r.clear()
+        await r.run([r.pass(r.target, draws)])
+        images.push(r.output())
+      }
+      assert.ok(images[0].some(x => x)); assert.ok(Buffer.compare(...images) == 0, `frame ${k}`)
+    }
+  })
+
   test('commands of a list are in order', async () => {
     // One texture is uploaded, sampled, changed, drawn to and sampled again, in one list. Each step changes the result.
     const options = { width: 211, height: 157, texture: { width: 64, height: 48, options: 7 | 40, texel: noise } }

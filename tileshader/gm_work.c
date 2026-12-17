@@ -463,13 +463,13 @@ static uint32_t pass_tiles(const gm_pass *p, uint32_t *tx, uint32_t *ty, uint32_
 
 /* ---- Lists ---- */
 
-/* Waits until *p >= value. It's only notified when a whole phase is done */
+/* Waits until *p >= value, asleep. It's only notified when a whole phase is done, so it wakes at most once per phase,
+ * and goes back to sleep if *p changed before the wait but is still too small. With a single worker, which does every
+ * part itself, it never waits: atomic.wait would trap on memory that isn't shared */
 static void wait_for(uint32_t *p, uint32_t value){
-	for(uint32_t spins = 0;; spins += spins < 1000){
-		const uint32_t seen = __atomic_load_n(p, __ATOMIC_SEQ_CST);
-		if(seen >= value) return;
+	for(uint32_t seen; (seen = __atomic_load_n(p, __ATOMIC_SEQ_CST)) < value;){
 #ifdef __wasm_atomics__
-		if(spins == 1000) __builtin_wasm_memory_atomic_wait32((int *)p, (int)seen, -1);
+		__builtin_wasm_memory_atomic_wait32((int *)p, (int)seen, -1);
 #endif
 	}
 }
