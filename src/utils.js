@@ -67,12 +67,11 @@ Uint16Array.fromHex = function(hex){
 const h = '0123456789abcdef'
 Number.prototype.toHex = function(){return h[this>>>28]+h[this>>24&15]+h[this>>20&15]+h[this>>16&15]+h[this>>12&15]+h[this>>8&15]+h[this>>4&15]+h[this&15]}
 Number.formatData = bytes => bytes < 512 ? bytes.toFixed(0)+'B' : bytes < 524288 ? (bytes/1024).toFixed(1)+'KiB' : bytes < 536870912 ? (bytes/1048576).toFixed(1)+'MiB' : bytes < 549755813888 ? (bytes/1073741824).toFixed(1)+'GiB' : (bytes/1099511627776).toFixed(1)+'TiB'
-Date.kebab = (d = new Date()) => {
-	const mo = d.getMonth()+1, da = d.getDate(), h = d.getHours(), m = d.getMinutes(), s = d.getSeconds()
-	return `${d.getYear()+1900}-${(mo>9?'':'0')+mo}-${(da>9?'':'0')+da}-at-${(h>9?'':'0')+h}-${(m>9?'':'0')+m}-${(s>9?'':'0')+s}`
+Date.prototype.toKebab = function(){
+	const mo = this.getMonth()+1, da = this.getDate(), h = this.getHours(), m = this.getMinutes(), s = this.getSeconds()
+	return `${this.getYear()+1900}-${(mo>9?'':'0')+mo}-${(da>9?'':'0')+da}-at-${(h>9?'':'0')+h}-${(m>9?'':'0')+m}-${(s>9?'':'0')+s}`
 }
 globalThis.randint ??= Math.randint ??= () => Math.random() * 4294967296 | 0
-const a = document.createElement('a')
 const {floor, trunc, fround} = Math, Fnc = Function
 const grow = 'transfer' in ArrayBuffer.prototype ? (b,n=0)=>{ b.buf8 = new Uint8Array((b.buf = new DataView(b.buf.buffer.transfer(b.cap=(b.cap<<1)+n))).buffer) } : (b, n = 0) => {
 	const r = new Uint8Array(new ArrayBuffer(b.cap=(b.cap<<1)+n))
@@ -509,17 +508,36 @@ globalThis.resolver = a => {
 		return src.length==1?src[0][0]=='/'?src[0]:url+src[0]:src.map(src=>src[0]=='/'?src:url+src)
 	}
 }
-
-globalThis.download = (file, name = file.name) => {
+globalThis.saveFile = (file, name = file.name) => {
 	if(!name){
 		const type = file.type+''
 		if(type[0] == '@') name = 'file'
 		else{ const j = type.indexOf('/'); name = j >= 0 ? type.slice(0, j) : type }
 	}
-	const h = a.href = URL.createObjectURL(file)
+	const a = document.createElement('a')
+	a.href = URL.createObjectURL(file)
 	a.download = name
 	a.click()
-	setTimeout(() => URL.revokeObjectURL(h), 60e3)
+	addEventListener('focus', () => {
+		URL.revokeObjectURL(a.href)
+	}, {once: true})
+}
+globalThis.openFile = (accept = null, many) => {
+	const input = document.createElement("input")
+	input.type = "file"
+	input.style.display = "none"
+	input.multiple = many
+	if(accept){
+		let acceptStr = ''
+		for(const a of accept) acceptStr += a, acceptStr += ','
+		input.accept = acceptStr.slice(0, -1)
+	}
+	return new Promise(resolve => {
+		input.onchange = () => (input.remove(), resolve(many ? input.files : input.files[0] ?? null));
+		input.oncancel = () => (input.remove(), resolve(null));
+		document.body.append(input);
+		input.click();
+	});
 }
 HTMLCanvasElement.prototype.save = function(t='image/png',q){ return new Promise(r => this.toBlob(r, t, q)) }
 globalThis.hsla = (h,s,l,a=1) => {

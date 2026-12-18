@@ -310,6 +310,7 @@ const overrides = {__proto__: null,
 	Clear: 10, NumpadComma: 110, NumpadDecimal: 110, Numpad0: 96, Numpad1: 97, Numpad2: 98, Numpad3: 99,
 	Numpad4: 100, Numpad5: 101, Numpad6: 102, Numpad7: 103, Numpad8: 104, Numpad9: 105
 }
+const EVENT = { BACK: 0 }
 const MOUSE = Object.freeze({ LEFT: 0, RIGHT: 1, MIDDLE: 2, BACK: 3, FORWARD: 4, ERASER: 5 })
 const KEY = Object.freeze({
 	A: 65, B: 66, C: 67, D: 68, E: 69, F: 70, G: 71, H: 72, I: 73, J: 74, K: 75, L: 76, M: 77,
@@ -336,56 +337,59 @@ class PointerState{
 	static PEN = 512
 	static AIM_AND_POINT = 1024
 	static CAPTURE = 0x8000
-	setCapture(b = true){ b ? this.buttons |= 0x8000 : this.buttons &= ~0x8000 }
-	popCapture(){ const i = this.buttons & 0x8000; this.buttons &= ~0x8000; return !!i }
-	get capture(){ return !!(this.buttons & 0x8000) }
-	get kind(){ return this.buttons&0x7f00 }
+	get buttons(){ return this.flags & 0xff }
+	set buttons(a){ this.flags = this.flags & ~0xff | a&0xff }
+	get capture(){ return !!(this.flags & 0x8000) }
+	set capture(a){ a ? this.flags |= 0x8000 : this.flags &= ~0x8000 }
+	get kind(){ return this.flags&0xf00 }
+	set kind(a){ return this.flags = this.flags&~0xf00 | a&0xf00 }
+
+	get pressed(){ return !!(this.flags&1) }
+	get isTouch(){ return !!(this.flags&256) }
 	constructor(other = null){
 		if(other){
 			this.x = +other.x, this.y = +other.y
 			this.tiltX = +other.tiltX, this.tiltY = +other.tiltY
 			this.pressure = +other.pressure, this.twist = +other.twist
-			this.buttons = other.buttons|0
+			this.flags = other.flags|0
 			this.setHint = other.setHint
 			this.vibrate = other.vibrate
 		}else{
 			this.x = 0, this.y = 0
 			this.tiltX = 0, this.tiltY = 0
 			this.pressure = 0, this.twist = 0
-			this.buttons = 0
+			this.flags = 0
 			this.setHint = null
 			this.vibrate = null
 		}
 	}
 	update(other){
-		this.x = +other.x, this.y = +other.y; this.buttons = other.buttons|0
+		this.x = +other.x, this.y = +other.y; this.flags = other.flags|0
 		this.tiltX = +other.tiltX; this.tiltY = +other.tiltY; this.pressure = +other.pressure; this.twist = +other.twist
 		this.setHint = other.setHint
 		this.vibrate = other.vibrate
 	}
-	has(btn){ return btn<32 && !!(this.buttons >> btn & 1) }
-	anyIn(from=0, to=32){ return from<32 && to >= from && !!(this.buttons >> from & (to<32 ? ~(-1 << (to-from)) : -1)) }
-	allIn(from=0, to=0){ return to <= from || (from<32 && to<=32 && (this.buttons >> from | -2 << (to-from-1)) === -1) }
-	firstUnset(){ const b = ~this.buttons; return b ? 31 - clz32(b&-b) : 32 }
-	firstSet(){ const b = this.buttons; return 31 - clz32(b&-b) }
-	lastSet(){ return 31 - clz32(this.buttons) }
+	has(btn){ return btn<32 && !!(this.flags >> btn & 1) }
+	anyIn(from=0, to=32){ return from<32 && to >= from && !!(this.flags >> from & (to<32 ? ~(-1 << (to-from)) : -1)) }
+	allIn(from=0, to=0){ return to <= from || (from<32 && to<=32 && (this.flags >> from | -2 << (to-from-1)) === -1) }
+	firstUnset(){ const b = ~this.flags; return b ? 31 - clz32(b&-b) : 32 }
+	firstSet(){ const b = this.flags; return 31 - clz32(b&-b) }
+	lastSet(){ return 31 - clz32(this.flags) }
 	[Symbol.iterator](){
 		const v = {value: -1, done: false}
 		return {[Symbol.iterator](){return this},next:()=>{
 			if(v.done) return v
-			const a = this.buttons&(-1<<v.value+1), x = 31-clz32(a&-a)
+			const a = this.flags&(-1<<v.value+1), x = 31-clz32(a&-a)
 			if(x>=0) return v.value=x,v
 			return v.value=-1,v.done=true,v
 		}}
 	}
 	iter(cb, from=0){
 		if(from < 32) for(;;){
-			const a = this.buttons&(-1<<from), x = 31-clz32(a&-a)
+			const a = this.flags&(-1<<from), x = 31-clz32(a&-a)
 			if(x<0) break; from = x+1; cb(x)
 		}
 	}
-	get pressed(){ return !!(this.buttons&1) }
-	get isTouch(){ return !!(this.buttons&256) }
 }
 const cursors = ['','none','context-menu','help','pointer','progress','wait','cell','crosshair','text','vertical-text','alias','copy','move','no-drop','not-allowed','grab','grabbing','e-resize','n-resize','ne-resize','nw-resize','s-resize','se-resize','sw-resize','w-resize','ew-resize','ns-resize','nesw-resize','nwse-resize','col-resize','row-resize','all-scroll','zoom-in','zoom-out']
 for(let i=2;i<cursors.length;i++) PointerState[cursors[i].toUpperCase().replace('-','_')] = i
@@ -550,10 +554,28 @@ class Ictx extends BitField{
 	onNewGamepad(fn){ this.#ngcbs.push(fn) }
 	onDelGamepad(fn){ this.#dgcbs.push(fn) }
 	onKey(key, fn){
-		if(Array.isArray(key)){for(const k of key) this.onKey(k,fn);return}
-		const a = this.#kcbs.get(key&=0xffff)
+		if(Array.isArray(key)) for(const k of key) this.#on(k&0xffff, fn)
+		else this.#on(key&0xffff, fn)
+	}
+	onEvent(n, fn){ this.#on(n | ~0xffff, fn) }
+	#on(n, fn){
+		const a = this.#kcbs.get(n)
 		if(a) a.push(fn)
-		else this.#kcbs.set(key, [fn])
+		else this.#kcbs.set(n, [fn])
+	}
+	fireEvent(n, v = true){
+		if(v == null) return null
+		let self = this
+		n |= ~0xffff
+		while(self){
+			const specCbs = self.#kcbs.get(n)
+			if(specCbs){
+				let i = specCbs.length
+				while(i--) try{ const v2 = specCbs[i](v, self); if(v2 === null) return null; v = v2??v }catch(e){Promise.reject(e)}
+			}
+			self = self.next
+		}
+		return v
 	}
 	onGamepadButton(key, fn){
 		if(Array.isArray(key)){for(const k of key) this.onGamepadButton(k,fn);return}
@@ -727,6 +749,7 @@ Gamma.input = ($, can = $.canvas) => {
 	$.BitField = BitField
 	$.MOUSE = MOUSE
 	$.KEY = KEY
+	$.EVENT = EVENT
 	$.GAMEPAD = GAMEPAD
 	$.PointerState = PointerState; $.GamepadState = GamepadState
 	Object.defineProperty($, 'pointerLock', {
@@ -843,15 +866,30 @@ Gamma.input = ($, can = $.canvas) => {
 		else if(!domEl._ictx) _addFocusableAlternate(domEl)
 		ignoreBlur = true; domEl.focus(); ignoreBlur = false
 	}
+
+	let watcher
+	const rearm = () => {
+		if(watcher) history.back()
+		watcher = null
+		try { watcher = new CloseWatcher(); } catch { return }
+		watcher.oncancel = handleClose
+		watcher.onclose = rearm
+	}, handleClose = e => {
+		if(e && !can._ictx.fireEvent(EVENT.BACK, true)) e.preventDefault()
+	};
+	if(globalThis.CloseWatcher) rearm()
+
 	const setCursor = t => {cur=t}, vibrate = navigator.vibrate ? v => void navigator.vibrate(v) : null
+	const captured = new Set()
 	const pointerupdate = e => {
 		if(e.pointerId==-1) return
-		const ptr = new PointerState()
+		if(watcher === null && e.type === 'pointerdown') rearm()
+		let ptr = new PointerState()
 		ptr.x = e.offsetX/can.offsetWidth
 		ptr.y = 1-e.offsetY/can.offsetHeight
-		ptr.buttons = e.buttons, ptr.pressure = e.pressure
-		if(e.pointerType == 'touch') ptr.buttons |= 256
-		else if(e.pointerType == 'pen') ptr.buttons |= 512
+		ptr.flags = e.buttons, ptr.pressure = e.pressure
+		if(e.pointerType == 'touch') ptr.flags |= 256
+		else if(e.pointerType == 'pen') ptr.flags |= 512
 		// deg to rad
 		ptr.tiltX = e.tiltX*.017453292519943295
 		ptr.tiltY = e.tiltY*.017453292519943295
@@ -865,9 +903,11 @@ Gamma.input = ($, can = $.canvas) => {
 			id = pointers.indexOf(e.pointerId)+1
 			if(!id) id = pointers.push(e.pointerId)
 		}
-		can._ictx.setPointer(id, ptr)
-		if(ptr.popCapture()){
-			
+		ptr = can._ictx.setPointer(id, ptr)
+		const is = ptr?.capture
+		if(is ^ captured.has(e.pointerId)){
+			if(is) can.setPointerCapture(e.pointerId), captured.add(e.pointerId)
+			else can.releasePointerCapture(e.pointerId), captured.delete(e.pointerId)
 		}
 	}
 	can.addEventListener('pointerover', pointerupdate)
@@ -886,6 +926,7 @@ Gamma.input = ($, can = $.canvas) => {
 			}else pointers[id-1] = null
 		}else if(document.pointerLockElement == can){ ptrlockPointer = null; return }
 		ictx.setPointer(id, null)
+		captured.delete(e.pointerId)
 	})
 	can.addEventListener('touchstart', e => e.preventDefault())
 	const R = .017453292519943295

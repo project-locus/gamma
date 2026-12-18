@@ -54,7 +54,7 @@ Gamma has two primary goals to set itself apart from existing graphics/multimedi
 
 # Status
 
-Version: 0.135.4
+Version: 0.135.5
 
 Gamma is well into development, with approximately 6,000 lines of code and a 160KB minified build, however, many key features are yet to be implemented. Keep an eye out!
 

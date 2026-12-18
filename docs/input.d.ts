@@ -106,6 +106,28 @@ declare global{
 	}
 
 	/**
+	 * Event IDs, used with `InputContext.onEvent()` and `InputContext.fireEvent()`. Events are one-off notifications that carry a value but have no stored state (unlike keys, there is no `ictx.has(EVENT.BACK)`)
+	 *
+	 * Event IDs are in the range [0, 65535] and live in a separate space from key IDs, so `EVENT.BACK` (0) does not clash with `MOUSE.LEFT` (0). You can fire your own events with any ID not used here
+	 */
+	namespace EVENT{
+		/**
+		 * The user asked to go back or close something, e.g with the Android back button/gesture or the Esc key. Fired on the main context with the value `true`
+		 *
+		 * If the final value (see `InputContext.fireEvent()`) is `false` or `null`, the browser's handling of the request is cancelled. Return `false` from a listener to do this while still letting later listeners and contexts see the event, or `null` to also stop it there
+		 *
+		 * Only fired in browsers that support [`CloseWatcher`](https://developer.mozilla.org/docs/Web/API/CloseWatcher), and only when the browser lets the page intercept the request, which needs the user to have interacted with the page since the last back request. Otherwise the browser handles the request itself and the event is not fired
+		 * @example
+		 * ```js
+		 * ictx.onEvent(EVENT.BACK, () => {
+		 * 	if(menuOpen) closeMenu()
+		 * })
+		 * ```
+		 */
+		const BACK = 0
+	}
+
+	/**
 	 * Keyboard key IDs. These are the key IDs used by an `InputContext` (e.g `ictx.has(KEY.W)`, `ictx.onKey(KEY.SPACE, ...)`)
 	 *
 	 * These are based on the legacy `KeyboardEvent.keyCode` values, normalized across browsers. They are physical keys: `KEY.A` refers to the key in the position of A on a QWERTY keyboard, irrespective of the user's keyboard layout.
@@ -248,29 +270,53 @@ declare global{
 		/** Pressure, in the range [0,1]. For pointers that do not support pressure, this is 0.5 while pressed and 0 otherwise */
 		pressure: number
 		/**
-		 * Bitmask of buttons currently pressed, as given by DOM `PointerEvent.buttons`. Bit indices match `MOUSE`
+		 * All of the pointer's bit flags packed into one integer. Usually you want one of the views onto it instead: `.buttons`, `.kind` or `.capture`
+		 * - bits 0-7 (mask `0xff`): Buttons currently pressed (see `PointerState.buttons`)
+		 * - bits 8-11 (mask `0xf00`): The kind of pointer (see `PointerState.kind`)
+		 * - bit 15 (`0x8000`, `PointerState.CAPTURE`): Whether the pointer is captured (see `PointerState.capture`)
+		 *
+		 * The methods `has()`, `anyIn()`, `firstSet()`, `iter()`, etc... work on this bitmask just like they would for a `BitField`. They do not exclude the kind or capture bits, so pass an upper bound where possible (e.g `ptr.anyIn(0, 8)`) to only consider actual buttons
+		 *
+		 * This is the value copied by the constructor and `update()`
+		 */
+		flags: number
+		/**
+		 * Bitmask of buttons currently pressed, as given by DOM `PointerEvent.buttons`. Bit indices match `MOUSE`. This is bits 0-7 of `.flags`; assigning to it only changes those bits, and only the low 8 bits of the assigned value are kept
 		 * - bit 0 (1): Primary button (`MOUSE.LEFT`, or a finger/pen touching the surface)
 		 * - bit 1 (2): Secondary button (`MOUSE.RIGHT`, pen barrel button)
 		 * - bit 2 (4): Auxiliary button (`MOUSE.MIDDLE`)
 		 * - bit 3 (8): Back button (`MOUSE.BACK`)
 		 * - bit 4 (16): Forward button (`MOUSE.FORWARD`)
 		 * - bit 5 (32): Pen eraser (`MOUSE.ERASER`)
-		 * - bits 8-15 (mask `0xff00`): Not buttons, but the kind of pointer (see `PointerState.kind`)
-		 *
-		 * The methods `has()`, `anyIn()`, `firstSet()`, `iter()`, etc... work on this bitmask just like they would for a `BitField`. They do not exclude the kind bits, so pass an upper bound where possible (e.g `ptr.anyIn(0, 8)`) to only consider actual buttons
+		 * @example
+		 * ```js
+		 * ptr.buttons |= 1 << MOUSE.RIGHT // press the right button, leaving kind and capture alone
+		 * ```
 		 */
 		buttons: number
 		/**
-		 * The kind of pointer, stored in bits 8-15 of `.buttons`. Compare with `PointerState.MOUSE`, `PointerState.TOUCH`, `PointerState.PEN` or `PointerState.AIM_AND_POINT`
+		 * The kind of pointer, stored in bits 8-11 of `.flags`. Compare with `PointerState.MOUSE`, `PointerState.TOUCH`, `PointerState.PEN` or `PointerState.AIM_AND_POINT`
 		 *
-		 * To change it, modify `.buttons`, e.g `ptr.buttons = ptr.buttons & ~0xff00 | PointerState.TOUCH`
+		 * Assigning to it only changes those bits, e.g `ptr.kind = PointerState.TOUCH`
 		 * @example
 		 * ```js
 		 * if(ptr.kind == PointerState.PEN) drawStroke(ptr.pressure)
 		 * ```
 		 */
-		readonly kind: number
-		/** Whether this is a touch pointer, i.e whether the `PointerState.TOUCH` bit is set in `.buttons`. See `PointerState.kind` */
+		kind: number
+		/**
+		 * Whether the pointer is captured, stored in bit 15 of `.flags` (`PointerState.CAPTURE`)
+		 *
+		 * Set this to `true` from an `onPointerUpdate()` listener to keep receiving updates for this pointer after it leaves the canvas. This is a request made per update, not a sticky setting: each new update from the DOM arrives with `capture` cleared, so set it on every update for as long as you want the capture to last, and stop setting it to release. For DOM pointers on the main context, this maps to [`Element.setPointerCapture()`](https://developer.mozilla.org/docs/Web/API/Element/setPointerCapture) / `releasePointerCapture()`, using the pointer returned by `setPointer()` (i.e after all listeners have run)
+		 * @example
+		 * ```js
+		 * ictx.onPointerUpdate((id, ptr) => {
+		 * 	if(ptr) ptr.capture = ptr.pressed
+		 * })
+		 * ```
+		 */
+		capture: boolean
+		/** Whether this is a touch pointer, i.e whether the `PointerState.TOUCH` bit is set in `.flags`. See `PointerState.kind` */
 		readonly isTouch: boolean
 		/** Shorthand for `has(0)`: whether the primary button is pressed (or, for touch/pen input, whether the pointer is touching the surface) */
 		readonly pressed: boolean
@@ -292,7 +338,7 @@ declare global{
 		 */
 		vibrate: ((pattern: number | number[]) => void) | null
 
-		/** Whether the button at bit `btn` is pressed. Always `false` for bits 32 and above. See `PointerState.buttons` */
+		/** Whether bit `btn` of `.flags` is set (for `btn` below 8, whether that button is pressed). Always `false` for bits 32 and above. See `PointerState.flags` */
 		has(btn: number): boolean
 		/** Whether any button with bit in the range [`from`, `to`) is pressed. If `to` is not specified, checks every bit from `from` onwards */
 		anyIn(from?: number, to?: number): boolean
@@ -313,6 +359,7 @@ declare global{
 		/** Pointer kind: touch input, e.g a finger. See `PointerState.kind` */ static readonly TOUCH = 256
 		/** Pointer kind: pen/stylus. See `PointerState.kind` */ static readonly PEN = 512
 		/** Pointer kind: a device aimed at the canvas from a distance. See `PointerState.kind` */ static readonly AIM_AND_POINT = 1024
+		/** The capture bit of `.flags`. See `PointerState.capture` */ static readonly CAPTURE = 0x8000
 
 		/** Pointer hint: the default cursor. See `PointerState.setHint()` */ static readonly DEFAULT = 0
 		/** Pointer hint: no cursor. See `PointerState.setHint()` */ static readonly HIDDEN = 1
@@ -553,6 +600,12 @@ declare global{
 		 * @param t The change in orientation and/or motion (which has already been applied to `.orientation`). Its translation component (`t.translation()`) is the device's acceleration since the last event, if any
 		 */
 		onOrientation(fn: (t: Transform3D) => any): void
+		/**
+		 * Listen for a specific event. See `EVENT` for event IDs
+		 *
+		 * Return a value to override it for subsequent listeners and contexts, or `null` to cancel the event (no further listeners or contexts are called). Returning `undefined` leaves it unchanged
+		 */
+		onEvent(event: number, fn: (value: any, ictx: InputContext) => any): void
 
 		/**
 		 * Set the state of a key, firing listeners on this context and propagating to the chain. See `KEY` and `MOUSE` for key IDs. Key IDs are in the range [0, 65535]
@@ -563,6 +616,12 @@ declare global{
 		setKey(key: number, isDown?: boolean, refire?: boolean): boolean
 		/** Fire listeners for a key with its current state, as if it had just changed */
 		refireKey(key: number): void
+		/**
+		 * Fire an event, calling listeners on this context and propagating to the chain. See `EVENT` for event IDs; any ID in the range [0, 65535] can be used for your own events
+		 * @param value The value passed to listeners. If `null` or `undefined`, nothing is fired and `null` is returned. Default: `true`
+		 * @returns The final value after all listeners and contexts in the chain have had a chance to modify it, or `null` if a listener cancelled the event
+		 */
+		fireEvent(event: number, value?: any): any
 		/**
 		 * Set, update or remove a pointer, firing listeners on this context and propagating to the chain. The pointer state is copied (see `PointerState`)
 		 * @param id Pointer ID. Must be non-negative. ID 0 is the main mouse pointer (see `InputContext.cursor`)

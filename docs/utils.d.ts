@@ -90,9 +90,9 @@ declare global{
 		 */
 		formatData(bytes: number): string
 	}
-	interface DateConstructor{
-		/** Format a date in a form that is safe for file names, e.g `2026-11-22-at-14-05-09`. Default: the current date and time */
-		kebab(d?: Date): string
+	interface Date{
+		/** Format a date in a form that is safe for file names, e.g `2026-11-22-at-14-05-09`. */
+		toKebab(): string
 	}
 	interface Math{
 		/** Generate a random signed 32-bit integer */
@@ -421,20 +421,39 @@ declare global{
 	}
 
 	/**
-	 * Make the browser download a file
+	 * Make the browser download a file, as if the user had clicked a download link
 	 * @param file The file's contents
 	 * @param name The file's name. Default: `file.name` if it's a `File`, otherwise a name based on its MIME type (e.g `image` for `image/png`)
 	 * @example
 	 * ```js
-	 * download(await canvas.save(), `screenshot-${Date.kebab()}.png`)
+	 * saveFile(await canvas.save(), `screenshot-${new Date().toKebab()}.png`)
+	 * saveFile(new Blob([JSON.stringify(state)], {type: 'application/json'}), 'save.json')
 	 * ```
 	 */
-	function download(file: Blob, name?: string): void
+	function saveFile(file: Blob, name?: string): void
+	/**
+	 * Show the browser's file picker and let the user choose a file to open.
+	 *
+	 * Browsers only allow this in response to user input, so call it from an input handler such as a click or key press, otherwise the picker may not open at all
+	 * @param accept The file types to allow, each one either a file extension (e.g `'.png'`) or a MIME type, which may use a wildcard (e.g `'image/*'`). This must be an array (or other iterable) of strings, not a single string. This is only a hint to the file picker, so the user may still pick another type of file. Default: `null` (allow any file)
+	 * @param many Whether the user may pick more than one file. Default: `false`
+	 * @returns A promise resolving to the chosen file (or, with `many`, a `FileList` of the chosen files), or `null` if the user cancelled. In older browsers that do not support the `cancel` event, the promise never resolves when the user cancels
+	 * @example
+	 * ```js
+	 * const file = await openFile(['.json', 'application/json'])
+	 * if(file) state = JSON.parse(await file.text())
+	 *
+	 * const images = await openFile(['image/*'], true)
+	 * for(const img of images ?? []) textures.push(Texture.from(img))
+	 * ```
+	 */
+	function openFile(accept?: Iterable<string> | null, many?: false): Promise<File | null>
+	function openFile(accept: Iterable<string> | null, many: true): Promise<FileList | null>
 	interface HTMLCanvasElement{
 		/**
 		 * Save the canvas's current contents as an image.
 		 *
-		 * If the canvas does not preserve its drawing buffer (for a Gamma canvas, when it was created with `Gamma.AUTO_CLEAR_BUFFER`), the contents are only available until the current frame ends. In that case, this **must** be called during the render loop (i.e inside the `loop()` callback, after drawing), otherwise the next frame's contents are saved, which will be empty
+		 * If the canvas does not preserve its drawing buffer (for a Gamma canvas, when it was created with `Gamma.AUTO_CLEAR_BUFFER`), the contents are only available until the current frame ends. In that case, this should be called during the render loop (i.e inside the `loop()` callback, after drawing), otherwise the next frame's contents are saved, which will be empty
 		 * @param type The image format, as a MIME type. Default: `'image/png'`
 		 * @param quality The image quality, from 0 to 1, for lossy formats such as `'image/jpeg'` and `'image/webp'`
 		 * @returns A promise resolving to the image, or `null` if it could not be created (e.g the canvas has a size of 0)
@@ -444,7 +463,7 @@ declare global{
 		 * 	// ... draw the frame ...
 		 * 	if(screenshotRequested){
 		 * 		screenshotRequested = false
-		 * 		canvas.save().then(img => download(img, `screenshot-${Date.kebab()}.png`))
+		 * 		canvas.save().then(img => saveFile(img, `screenshot-${new Date().toKebab()}.png`))
 		 * 	}
 		 * })
 		 * ```

@@ -482,5 +482,9 @@ render = () => {
 }
 
 ictx.onKeyPress(KEY.F2, () => {
-	screenshot().then(file => download(file, Date.kebab()))
+	requestAnimationFrame(() =>
+		canvas.save().then(file =>
+			saveFile(file, new Date().toKebab())
+		)
+	)
 })
